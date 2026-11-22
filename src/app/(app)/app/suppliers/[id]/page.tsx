@@ -1,0 +1,241 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import {
+  Badge,
+  Card,
+  EmptyState,
+  Fact,
+  PageHeader,
+  Stat,
+  VerificationBadge,
+} from "@/components/ui";
+import { formatDate, formatDateTime, formatINR } from "@/lib/format";
+import {
+  getSupplier,
+  getSupplierMetrics,
+  getSupplierOutreachHistory,
+  getSupplierQuoteHistory,
+} from "@/lib/queries";
+import { requireUser } from "@/lib/session";
+import {
+  OUTREACH_CHANNEL_LABELS,
+  OUTREACH_STATUS_LABELS,
+} from "@/lib/outreach";
+
+export const metadata: Metadata = { title: "Supplier" };
+
+export default async function SupplierPage({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}) {
+  const user = await requireUser();
+  const { id } = await params;
+  const supplier = getSupplier(user.orgId, id);
+  if (!supplier) notFound();
+
+  const metrics = getSupplierMetrics(user.orgId, supplier.id);
+  const quoteHistory = getSupplierQuoteHistory(user.orgId, supplier.id);
+  const outreachHistory = getSupplierOutreachHistory(user.orgId, supplier.id);
+
+  return (
+    <div className="app-page">
+      <div>
+        <Link className="link-button" href="/app/suppliers">
+          ← All suppliers
+        </Link>
+      </div>
+
+      <PageHeader
+        eyebrow="Supplier"
+        title={supplier.name}
+        description={[
+          supplier.contactName,
+          [supplier.city, supplier.state].filter(Boolean).join(", "),
+          supplier.categories,
+        ]
+          .filter(Boolean)
+          .join(" · ")}
+        actions={
+          <Link className="btn btn-ghost" href={`/app/suppliers/${supplier.id}/edit`}>
+            Edit supplier
+          </Link>
+        }
+      />
+
+      <div className="row">
+        <VerificationBadge verification={supplier.verification} />
+        {supplier.gstin ? <Badge tone="outline">GSTIN {supplier.gstin}</Badge> : null}
+      </div>
+
+      <section className="grid-4" aria-label="Observed supplier metrics">
+        <Stat
+          label="Quotes recorded"
+          value={metrics.quoteCount}
+          hint="Across all requirements"
+        />
+        <Stat
+          label="Average landed unit"
+          value={
+            metrics.quoteCount > 0 ? formatINR(metrics.averageLandedUnitPaise) : "—"
+          }
+          hint={metrics.quoteCount > 0 ? "Simple average of stored quotes" : "No quotes yet"}
+        />
+        <Stat
+          label="Response rate"
+          value={metrics.responseRate === null ? "—" : `${metrics.responseRate}%`}
+          hint={
+            metrics.outreachContacted > 0
+              ? `${metrics.outreachResponded} of ${metrics.outreachContacted} contacted`
+              : "No outreach sent"
+          }
+        />
+        <Stat label="Verified outcomes" value="None" hint="Delivery and quality not measured" />
+      </section>
+
+      <section className="grid-2" style={{ alignItems: "start" }}>
+        <Card title="Contact">
+          <div className="grid-2">
+            <Fact label="Contact person">{supplier.contactName || "Not recorded"}</Fact>
+            <Fact label="Phone">
+              {supplier.phone ? (
+                <a className="link" href={`tel:${supplier.phone}`}>
+                  {supplier.phone}
+                </a>
+              ) : (
+                "Not recorded"
+              )}
+            </Fact>
+            <Fact label="Email">
+              {supplier.email ? (
+                <a className="link" href={`mailto:${supplier.email}`}>
+                  {supplier.email}
+                </a>
+              ) : (
+                "Not recorded"
+              )}
+            </Fact>
+            <Fact label="Location">
+              {[supplier.city, supplier.state].filter(Boolean).join(", ") || "Not recorded"}
+            </Fact>
+          </div>
+          {supplier.notes ? (
+            <div style={{ marginTop: "1rem" }}>
+              <p className="label">Notes</p>
+              <p style={{ whiteSpace: "pre-wrap" }}>{supplier.notes}</p>
+            </div>
+          ) : null}
+        </Card>
+
+        <Card title="Delivery and quality">
+          <p className="meta">
+            Verified delivery reliability and quality require completed purchase orders with
+            receipts and inspections. This workspace does not have those records yet, so
+            ProcurePilot shows no score rather than guessing.
+          </p>
+          <div className="grid-2" style={{ marginTop: "1rem" }}>
+            <Fact label="On-time delivery">Not yet measured</Fact>
+            <Fact label="Defect rate">Not yet measured</Fact>
+          </div>
+        </Card>
+      </section>
+
+      <section className="stack">
+        <div className="spread">
+          <h2 style={{ fontSize: "1.35rem" }}>Quote history</h2>
+          <span className="meta">{quoteHistory.length} recorded</span>
+        </div>
+        {quoteHistory.length === 0 ? (
+          <EmptyState
+            title="No quotes yet"
+            description="Quotes recorded against a requirement will appear here with their landed cost."
+          />
+        ) : (
+          <div className="table-wrap">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Requirement</th>
+                  <th>Product</th>
+                  <th>Landed / unit</th>
+                  <th>Landed total</th>
+                  <th>Recorded</th>
+                </tr>
+              </thead>
+              <tbody>
+                {quoteHistory.map((quote) => (
+                  <tr key={quote.id}>
+                    <td>
+                      <Link className="link" href={`/app/requirements/${quote.requirementId}`}>
+                        {quote.requirementTitle}
+                      </Link>
+                    </td>
+                    <td>{quote.productName}</td>
+                    <td className="num">{formatINR(quote.landedUnitPaise)}</td>
+                    <td className="num">{formatINR(quote.landedTotalPaise)}</td>
+                    <td className="num">{formatDate(quote.createdAt)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      <section className="stack">
+        <div className="spread">
+          <h2 style={{ fontSize: "1.35rem" }}>Outreach history</h2>
+          <span className="meta">{outreachHistory.length} thread{outreachHistory.length === 1 ? "" : "s"}</span>
+        </div>
+        {outreachHistory.length === 0 ? (
+          <EmptyState
+            title="No outreach recorded"
+            description="Draft a message from a requirement to start the record."
+          />
+        ) : (
+          <div className="table-wrap">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Requirement</th>
+                  <th>Channel</th>
+                  <th>Status</th>
+                  <th>Sent</th>
+                  <th>Responded</th>
+                </tr>
+              </thead>
+              <tbody>
+                {outreachHistory.map((thread) => (
+                  <tr key={thread.id}>
+                    <td>
+                      <Link className="link" href={`/app/requirements/${thread.requirementId}`}>
+                        {thread.requirementTitle}
+                      </Link>
+                    </td>
+                    <td>{OUTREACH_CHANNEL_LABELS[thread.channel]}</td>
+                    <td>
+                      <Badge
+                        tone={
+                          thread.status === "responded"
+                            ? "solid"
+                            : thread.status === "sent"
+                              ? "muted"
+                              : "outline"
+                        }
+                      >
+                        {OUTREACH_STATUS_LABELS[thread.status]}
+                      </Badge>
+                    </td>
+                    <td className="num">{formatDateTime(thread.sentAt)}</td>
+                    <td className="num">{formatDateTime(thread.respondedAt)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}

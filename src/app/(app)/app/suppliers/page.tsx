@@ -1,0 +1,79 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { EmptyState, PageHeader, VerificationBadge } from "@/components/ui";
+import { getSuppliers } from "@/lib/queries";
+import { requireUser } from "@/lib/session";
+
+export const metadata: Metadata = { title: "Suppliers" };
+
+export default async function SuppliersPage() {
+  const user = await requireUser();
+  const suppliers = getSuppliers(user.orgId);
+
+  return (
+    <div className="app-page">
+      <PageHeader
+        eyebrow="Directory"
+        title="Suppliers"
+        description="The vendors behind your quotes. History is built from recorded outreach and offers."
+        actions={
+          <Link className="btn" href="/app/suppliers/new">
+            Add supplier
+          </Link>
+        }
+      />
+
+      {suppliers.length === 0 ? (
+        <EmptyState
+          title="No suppliers yet"
+          description="Add the businesses you buy from. A supplier can be as simple as a name and a phone number."
+          action={
+            <Link className="btn" href="/app/suppliers/new">
+              Add your first supplier
+            </Link>
+          }
+        />
+      ) : (
+        <div className="table-wrap">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Supplier</th>
+                <th>Categories</th>
+                <th>Location</th>
+                <th>Contact</th>
+                <th>Verification</th>
+              </tr>
+            </thead>
+            <tbody>
+              {suppliers.map((supplier) => (
+                <tr key={supplier.id}>
+                  <td>
+                    <Link className="link" href={`/app/suppliers/${supplier.id}`}>
+                      {supplier.name}
+                    </Link>
+                    {supplier.contactName ? (
+                      <div className="meta">{supplier.contactName}</div>
+                    ) : null}
+                  </td>
+                  <td>{supplier.categories || "—"}</td>
+                  <td>
+                    {[supplier.city, supplier.state].filter(Boolean).join(", ") || "—"}
+                  </td>
+                  <td>
+                    {supplier.phone ? <div className="num">{supplier.phone}</div> : null}
+                    {supplier.email ? <div className="meta">{supplier.email}</div> : null}
+                    {!supplier.phone && !supplier.email ? "—" : null}
+                  </td>
+                  <td>
+                    <VerificationBadge verification={supplier.verification} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,125 @@
+"use server";
+
+import { randomUUID } from "node:crypto";
+import { redirect } from "next/navigation";
+import { eq } from "drizzle-orm";
+import { getDb } from "@/lib/db";
+import { organizations, users } from "@/lib/db/schema";
+import { hashPassword, verifyPassword } from "@/lib/auth";
+import {
+  clearLoginAttempts,
+  createSession,
+  destroySession,
+  isLoginBlocked,
+  recordFailedLogin,
+} from "@/lib/session";
+import { loginSchema, parseForm, registerSchema } from "@/lib/validation";
+import { actionError, type ActionState } from "@/lib/action-state";
+import { writeAudit } from "@/lib/audit";
+
+// Valid scrypt-shaped value so a missing account costs the same as a wrong password.
+const DUMMY_HASH =
+  "scrypt$16384$8$1$AAAAAAAAAAAAAAAAAAAAAA==$" +
+  "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==";
+
+export async function register(
+  _previous: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const parsed = parseForm(registerSchema, formData);
+  if (!parsed.ok) return parsed;
+
+  const { orgName, name, password } = parsed.data;
+  const email = parsed.data.email.toLowerCase();
+  const db = getDb();
+
+  if (db.select({ id: users.id }).from(users).where(eq(users.email, email)).get()) {
+    return actionError("An account with this email already exists.", {
+      email: "This email is already registered.",
+    });
+  }
+
+  const passwordHash = await hashPassword(password);
+  const now = new Date().toISOString();
+  const orgId = randomUUID();
+  const userId = randomUUID();
+
+  try {
+    db.transaction((tx) => {
+      tx.insert(organizations)
+        .values({
+          id: orgId,
+          name: orgName,
+          industry: "",
+          city: "",
+          state: "",
+          gstin: "",
+          approvalThresholdPaise: 0,
+          createdAt: now,
+        })
+        .run();
+      tx.insert(users)
+        .values({
+          id: userId,
+          orgId,
+          name,
+          email,
+          passwordHash,
+          role: "owner",
+          createdAt: now,
+        })
+        .run();
+      writeAudit(tx, {
+        orgId,
+        userId,
+        action: "auth.register",
+        entityType: "organization",
+        entityId: orgId,
+        detail: { orgName },
+      });
+    });
+  } catch {
+    return actionError("Could not create the account. Please try again.");
+  }
+
+  await createSession(userId);
+  redirect("/app");
+}
+
+export async function login(
+  _previous: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const parsed = parseForm(loginSchema, formData);
+  if (!parsed.ok) return parsed;
+
+  const email = parsed.data.email.toLowerCase();
+  const { password } = parsed.data;
+  if (isLoginBlocked(email)) {
+    return actionError("Too many attempts. Try again in 15 minutes.");
+  }
+
+  const user = getDb().select().from(users).where(eq(users.email, email)).get();
+  const valid = await verifyPassword(password, user?.passwordHash ?? DUMMY_HASH);
+
+  if (!user || !valid) {
+    recordFailedLogin(email);
+    return actionError("Email or password is incorrect.");
+  }
+
+  clearLoginAttempts(email);
+  writeAudit(getDb(), {
+    orgId: user.orgId,
+    userId: user.id,
+    action: "auth.login",
+    entityType: "user",
+    entityId: user.id,
+  });
+  await createSession(user.id);
+  redirect("/app");
+}
+
+export async function logout(): Promise<void> {
+  await destroySession();
+  redirect("/");
+}
