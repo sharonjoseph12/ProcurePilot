@@ -26,6 +26,7 @@ Phases are vertical slices. Each phase ends with working software, passing check
 outreach, with every figure recomputed from stored data.
 
 ## Phase 2 — Negotiation Intelligence
+**Status:** done
 - Supplier-specific strategy from historical quotes, concessions, and terms.
 - Target price, walk-away price, opening offer, counteroffer generation.
 - Negotiation simulator with evidence-gated scenarios.

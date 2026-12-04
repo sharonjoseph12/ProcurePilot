@@ -6,14 +6,17 @@ import {
   Card,
   EmptyState,
   Fact,
+  NegotiationStatusBadge,
   PageHeader,
   Stat,
   VerificationBadge,
 } from "@/components/ui";
 import { formatDate, formatDateTime, formatINR } from "@/lib/format";
+import { buildSupplierNegotiationProfile } from "@/lib/negotiation";
 import {
   getSupplier,
   getSupplierMetrics,
+  getSupplierNegotiationHistory,
   getSupplierOutreachHistory,
   getSupplierQuoteHistory,
 } from "@/lib/queries";
@@ -38,6 +41,14 @@ export default async function SupplierPage({
   const metrics = getSupplierMetrics(user.orgId, supplier.id);
   const quoteHistory = getSupplierQuoteHistory(user.orgId, supplier.id);
   const outreachHistory = getSupplierOutreachHistory(user.orgId, supplier.id);
+  const { rows: negotiationHistory, pastRecords } = getSupplierNegotiationHistory(
+    user.orgId,
+    supplier.id,
+  );
+  const negotiationProfile = buildSupplierNegotiationProfile(
+    pastRecords,
+    metrics.quoteCount,
+  );
 
   return (
     <div className="app-page">
@@ -91,8 +102,52 @@ export default async function SupplierPage({
               : "No outreach sent"
           }
         />
-        <Stat label="Verified outcomes" value="None" hint="Delivery and quality not measured" />
+        <Stat
+          label="Negotiations"
+          value={negotiationProfile.totalCount}
+          hint={
+            negotiationProfile.averageConcessionBp !== null
+              ? `${negotiationProfile.agreedCount} agreed · avg ${(
+                  negotiationProfile.averageConcessionBp / 100
+                ).toFixed(1)}% cut`
+              : "Delivery & quality not yet measured"
+          }
+        />
       </section>
+
+      <Card
+        title="Negotiation intelligence"
+        description="Observed negotiation patterns across requirements in this workspace."
+        actions={
+          <Badge
+            tone={
+              negotiationProfile.evidenceConfidence === "high"
+                ? "solid"
+                : negotiationProfile.evidenceConfidence === "medium"
+                  ? "muted"
+                  : "outline"
+            }
+          >
+            {negotiationProfile.evidenceConfidence === "insufficient"
+              ? "Insufficient negotiation history"
+              : `${negotiationProfile.evidenceConfidence} confidence`}
+          </Badge>
+        }
+      >
+        <div className="grid-4" style={{ marginBottom: "0.9rem" }}>
+          <Fact label="Completed">{negotiationProfile.completedCount}</Fact>
+          <Fact label="Agreed">{negotiationProfile.agreedCount}</Fact>
+          <Fact label="Freight waived">{negotiationProfile.freightWaivedCount}</Fact>
+          <Fact label="Credit extended">{negotiationProfile.creditExtendedCount}</Fact>
+        </div>
+        <ul style={{ margin: 0, paddingLeft: "1.1rem" }} className="stack-sm">
+          {negotiationProfile.patterns.map((pattern) => (
+            <li key={pattern} className="meta">
+              {pattern}
+            </li>
+          ))}
+        </ul>
+      </Card>
 
       <section className="grid-2" style={{ alignItems: "start" }}>
         <Card title="Contact">
@@ -139,6 +194,55 @@ export default async function SupplierPage({
             <Fact label="Defect rate">Not yet measured</Fact>
           </div>
         </Card>
+      </section>
+
+      <section className="stack">
+        <div className="spread">
+          <h2 style={{ fontSize: "1.35rem" }}>Negotiation history</h2>
+          <span className="meta">{negotiationHistory.length} recorded</span>
+        </div>
+        {negotiationHistory.length === 0 ? (
+          <EmptyState
+            title="No negotiations yet"
+            description="Start a negotiation from any quote on a requirement to track concessions and outcomes."
+          />
+        ) : (
+          <div className="table-wrap">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Requirement</th>
+                  <th>Initial / unit</th>
+                  <th>Current / unit</th>
+                  <th>Rounds</th>
+                  <th>Status</th>
+                  <th>Updated</th>
+                </tr>
+              </thead>
+              <tbody>
+                {negotiationHistory.map((item) => (
+                  <tr key={item.id}>
+                    <td>
+                      <Link className="link" href={`/app/negotiations/${item.id}`}>
+                        {item.requirementTitle}
+                      </Link>
+                      <div className="meta">{item.productName}</div>
+                    </td>
+                    <td className="num">{formatINR(item.initialLandedUnitPaise)}</td>
+                    <td className="num">
+                      <strong>{formatINR(item.currentLandedUnitPaise)}</strong>
+                    </td>
+                    <td className="num">{item.roundCount}</td>
+                    <td>
+                      <NegotiationStatusBadge status={item.status} />
+                    </td>
+                    <td className="num">{formatDate(item.updatedAt)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
 
       <section className="stack">

@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 const LINKS = [
   { href: "/app", label: "Overview", icon: "grid" },
   { href: "/app/requirements", label: "Requirements", icon: "list" },
+  { href: "/app/negotiations", label: "Negotiations", icon: "scale" },
   { href: "/app/suppliers", label: "Suppliers", icon: "users" },
   { href: "/app/audit", label: "Activity", icon: "clock" },
   { href: "/app/settings", label: "Settings", icon: "sliders" },
@@ -35,6 +36,14 @@ function Icon({ name }: { name: (typeof LINKS)[number]["icon"] }) {
         <circle cx="3.5" cy="6" r="1" />
         <circle cx="3.5" cy="12" r="1" />
         <circle cx="3.5" cy="18" r="1" />
+      </svg>
+    );
+  }
+  if (name === "scale") {
+    return (
+      <svg {...common}>
+        <path d="M12 4v16M6 20h12M4 8h16" />
+        <path d="M6 8l-2 5h4l-2-5zM18 8l-2 5h4l-2-5z" />
       </svg>
     );
   }

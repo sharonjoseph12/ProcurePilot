@@ -33,6 +33,8 @@ const requirements = await import("@/app/actions/requirements");
 const suppliers = await import("@/app/actions/suppliers");
 const quotes = await import("@/app/actions/quotes");
 const outreach = await import("@/app/actions/outreach");
+const negotiations = await import("@/app/actions/negotiations");
+const settings = await import("@/app/actions/settings");
 const { getDb } = await import("@/lib/db");
 const schema = await import("@/lib/db/schema");
 const queries = await import("@/lib/queries");
@@ -66,6 +68,8 @@ beforeEach(async () => {
   const db = getDb();
   for (const table of [
     schema.auditLog,
+    schema.negotiationRounds,
+    schema.negotiations,
     schema.outreach,
     schema.quotes,
     schema.requirements,
@@ -341,5 +345,283 @@ describe("procurement flow", () => {
     });
     expect(valid.redirect).toBe(`/app/requirements/${created.id}`);
     expect(getDb().select().from(schema.requirements).get()?.status).toBe("cancelled");
+  });
+});
+
+describe("negotiation and approval policy flow", () => {
+  it("runs strategy, rounds, buyer threshold gating, owner approval, and blocks manual approval bypass", async () => {
+    await run(auth.register, OWNER);
+    const db = getDb();
+    const owner = db.select().from(schema.users).get()!;
+
+    // Owner configures a ₹5,00,000 approval threshold
+    await run(settings.updateOrganization, {
+      name: "Smoke Textiles",
+      industry: "Apparel",
+      city: "Pune",
+      state: "Maharashtra",
+      gstin: "",
+      approvalThreshold: "500000",
+    });
+
+    await run(suppliers.createSupplier, {
+      name: "Tirupur Knitwear",
+      contactName: "Ramesh",
+      phone: "+91 98422 11223",
+      email: "sales@tirupur.test",
+      city: "Tirupur",
+      state: "Tamil Nadu",
+      gstin: "",
+      categories: "cotton t-shirts",
+      verification: "verified",
+      notes: "",
+    });
+    const supplier = db.select().from(schema.suppliers).get()!;
+
+    await run(requirements.createRequirement, {
+      title: "Cotton T-shirts — 2,000 pcs",
+      rawText: "2,000 cotton T-shirts",
+      productName: "Cotton T-Shirts",
+      specs: "180 GSM",
+      quantity: "2000",
+      unit: "pcs",
+      targetUnitPrice: "280",
+      maxUnitPrice: "295",
+      deliveryBy: "2026-12-20",
+      deliveryLocation: "Pune",
+      qualityNotes: "",
+    });
+    const req = db.select().from(schema.requirements).get()!;
+
+    await run(quotes.createQuote, {
+      requirementId: req.id,
+      supplierId: supplier.id,
+      rawText: "Rs 290 + 4000 freight, GST 5% extra",
+      unitPrice: "290",
+      gstRate: "5",
+      transport: "4000",
+      packaging: "",
+      other: "",
+      deliveryDays: "12",
+      paymentTerms: "50% advance",
+      moq: "500",
+      validity: "",
+      specsNote: "",
+    });
+    const quote = db.select().from(schema.quotes).get()!;
+
+    // Manual approval transition via setRequirementStatus is blocked
+    const manualBypass = await run(requirements.setRequirementStatus, {
+      id: req.id,
+      status: "approved",
+    });
+    expect(manualBypass.result).toMatchObject({ ok: false });
+
+    // Start negotiation
+    const startOutcome = await run(negotiations.startNegotiation, {
+      quoteId: quote.id,
+    });
+    const neg = db.select().from(schema.negotiations).get()!;
+    expect(startOutcome.redirect).toBe(`/app/negotiations/${neg.id}`);
+    expect(queries.getRequirement(owner.orgId, req.id)?.status).toBe("negotiating");
+    expect(neg.targetUnitPaise).toBe(28_000);
+    expect(neg.maxUnitPaise).toBe(29_500);
+
+    // Record buyer counteroffer exceeding walk-away is blocked
+    const badOffer = await run(negotiations.recordNegotiationRound, {
+      negotiationId: neg.id,
+      actor: "buyer",
+      kind: "counteroffer",
+      unitPrice: "300",
+      transport: "4000",
+      packaging: "0",
+      other: "0",
+      deliveryDays: "10",
+      paymentTerms: "30 days credit",
+      creditDays: "30",
+      moq: "2000",
+      qualityTerms: "",
+      message: "Test",
+      rationale: "",
+    });
+    expect(badOffer.result).toMatchObject({ ok: false });
+
+    // Record valid buyer counteroffer + supplier revised offer
+    const buyerRound = await run(negotiations.recordNegotiationRound, {
+      negotiationId: neg.id,
+      actor: "buyer",
+      kind: "counteroffer",
+      unitPrice: "262",
+      transport: "0",
+      packaging: "0",
+      other: "0",
+      deliveryDays: "10",
+      paymentTerms: "30 days credit",
+      creditDays: "30",
+      moq: "2000",
+      qualityTerms: "",
+      message: "Counteroffer at ₹262 with free freight",
+      rationale: "Target landed cost",
+    });
+    expect(buyerRound.redirect).toBe(`/app/negotiations/${neg.id}`);
+
+    const supplierRound = await run(negotiations.recordNegotiationRound, {
+      negotiationId: neg.id,
+      actor: "supplier",
+      kind: "supplier_offer",
+      unitPrice: "268",
+      transport: "0",
+      packaging: "0",
+      other: "0",
+      deliveryDays: "10",
+      paymentTerms: "30 days credit",
+      creditDays: "30",
+      moq: "2000",
+      qualityTerms: "",
+      message: "Accepted ₹268 with freight waived and 30 days credit",
+      rationale: "Supplier counter",
+    });
+    expect(supplierRound.redirect).toBe(`/app/negotiations/${neg.id}`);
+
+    const updatedNeg = db.select().from(schema.negotiations).get()!;
+    expect(updatedNeg.roundCount).toBe(2);
+    // 268 * 2000 * 1.05 = 562,800 INR = 56,280,000 paise -> 28,140 paise/unit
+    expect(updatedNeg.currentLandedTotalPaise).toBe(56_280_000);
+    expect(updatedNeg.currentLandedUnitPaise).toBe(28_140);
+
+    // Switch logged-in user role to buyer and submit agreement > ₹5,00,000 threshold
+    db.update(schema.users).set({ role: "buyer" }).run();
+    const buyerSubmit = await run(negotiations.submitAgreement, {
+      negotiationId: neg.id,
+      overrideReason: "",
+      outcomeNote: "Ready for approval",
+    });
+    expect(buyerSubmit.redirect).toBe(`/app/negotiations/${neg.id}`);
+    expect(db.select().from(schema.negotiations).get()?.status).toBe("pending_approval");
+    expect(db.select().from(schema.requirements).get()?.status).toBe("negotiating");
+
+    // Buyer cannot finalize a pending_approval above threshold
+    const buyerSelfApprove = await run(negotiations.submitAgreement, {
+      negotiationId: neg.id,
+      overrideReason: "",
+      outcomeNote: "",
+    });
+    expect(buyerSelfApprove.redirect).toBe(`/app/negotiations/${neg.id}`);
+    expect(db.select().from(schema.negotiations).get()?.status).toBe("pending_approval");
+
+    // Owner approves agreement -> transitions both negotiation and requirement cleanly
+    db.update(schema.users).set({ role: "owner" }).run();
+    const ownerApprove = await run(negotiations.submitAgreement, {
+      negotiationId: neg.id,
+      overrideReason: "",
+      outcomeNote: "Approved within budget",
+    });
+    expect(ownerApprove.redirect).toBe(`/app/negotiations/${neg.id}`);
+
+    const finalNeg = db.select().from(schema.negotiations).get()!;
+    expect(finalNeg.status).toBe("agreed");
+    expect(finalNeg.approvedBy).toBe(owner.id);
+    expect(db.select().from(schema.requirements).get()?.status).toBe("approved");
+
+    const history = queries.getSupplierNegotiationHistory(owner.orgId, supplier.id);
+    expect(history.pastRecords).toHaveLength(1);
+    expect(history.pastRecords[0]?.finalLandedUnitPaise).toBe(28_140);
+  });
+
+  it("enforces walk-away override reason and cross-organization isolation", async () => {
+    await run(auth.register, OWNER);
+    const db = getDb();
+
+    await run(suppliers.createSupplier, {
+      name: "Mumbai Mills",
+      contactName: "",
+      phone: "",
+      email: "",
+      city: "",
+      state: "",
+      gstin: "",
+      categories: "",
+      verification: "unverified",
+      notes: "",
+    });
+    const supplier = db.select().from(schema.suppliers).get()!;
+
+    await run(requirements.createRequirement, {
+      title: "Poly bags",
+      rawText: "",
+      productName: "Poly Bags",
+      specs: "",
+      quantity: "100",
+      unit: "kg",
+      targetUnitPrice: "150",
+      maxUnitPrice: "160",
+      deliveryBy: "",
+      deliveryLocation: "",
+      qualityNotes: "",
+    });
+    const req = db.select().from(schema.requirements).get()!;
+
+    await run(quotes.createQuote, {
+      requirementId: req.id,
+      supplierId: supplier.id,
+      rawText: "",
+      unitPrice: "170",
+      gstRate: "0",
+      transport: "0",
+      packaging: "",
+      other: "",
+      deliveryDays: "5",
+      paymentTerms: "",
+      moq: "",
+      validity: "",
+      specsNote: "",
+    });
+    const quote = db.select().from(schema.quotes).get()!;
+
+    // Direct approval above walk-away without reason fails for owner
+    const noReason = await run(negotiations.submitAgreement, {
+      quoteId: quote.id,
+      overrideReason: "",
+      outcomeNote: "",
+    });
+    expect(noReason.result).toMatchObject({ ok: false });
+
+    // Owner with explicit override reason succeeds
+    const withReason = await run(negotiations.submitAgreement, {
+      quoteId: quote.id,
+      overrideReason: "Urgent dispatch required",
+      outcomeNote: "Approved with override",
+    });
+    const neg = db.select().from(schema.negotiations).get()!;
+    expect(withReason.redirect).toBe(`/app/negotiations/${neg.id}`);
+    expect(neg.overrideReason).toBe("Urgent dispatch required");
+    expect(db.select().from(schema.requirements).get()?.status).toBe("approved");
+
+    // Second organization cannot touch Org A's negotiation
+    jar.clear();
+    await run(auth.register, {
+      orgName: "Other Org",
+      name: "Riya",
+      email: "riya@other.test",
+      password: "correcthorse2",
+      confirmPassword: "correcthorse2",
+    });
+    const crossOrg = await run(negotiations.recordNegotiationRound, {
+      negotiationId: neg.id,
+      actor: "buyer",
+      kind: "counteroffer",
+      unitPrice: "140",
+      transport: "0",
+      packaging: "0",
+      other: "0",
+      deliveryDays: "",
+      paymentTerms: "",
+      creditDays: "",
+      moq: "",
+      qualityTerms: "",
+      message: "",
+      rationale: "",
+    });
+    expect(crossOrg.result).toMatchObject({ ok: false });
   });
 });

@@ -12,6 +12,14 @@ export type RequirementStatus =
   | "cancelled";
 export type OutreachChannel = "whatsapp" | "email" | "phone";
 export type OutreachStatus = "drafted" | "sent" | "responded" | "no_response";
+export type NegotiationStatus =
+  | "active"
+  | "pending_approval"
+  | "agreed"
+  | "walked_away"
+  | "rejected";
+export type RoundActor = "buyer" | "supplier";
+export type RoundKind = "counteroffer" | "supplier_offer" | "note";
 
 export const organizations = sqliteTable("organizations", {
   id: text("id").primaryKey(),
@@ -189,6 +197,103 @@ export const quotes = sqliteTable(
   ],
 );
 
+export const negotiations = sqliteTable(
+  "negotiations",
+  {
+    id: text("id").primaryKey(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    requirementId: text("requirement_id")
+      .notNull()
+      .references(() => requirements.id, { onDelete: "cascade" }),
+    quoteId: text("quote_id")
+      .notNull()
+      .references(() => quotes.id, { onDelete: "cascade" }),
+    supplierId: text("supplier_id")
+      .notNull()
+      .references(() => suppliers.id, { onDelete: "cascade" }),
+    status: text("status").$type<NegotiationStatus>().notNull().default("active"),
+    targetUnitPaise: integer("target_unit_paise").notNull(),
+    maxUnitPaise: integer("max_unit_paise"),
+    openingUnitPaise: integer("opening_unit_paise").notNull(),
+    currentActor: text("current_actor").$type<RoundActor>().notNull().default("supplier"),
+    currentUnitPricePaise: integer("current_unit_price_paise").notNull(),
+    currentGstRateBp: integer("current_gst_rate_bp").notNull().default(0),
+    currentGstIncluded: integer("current_gst_included", { mode: "boolean" })
+      .notNull()
+      .default(false),
+    currentTransportPaise: integer("current_transport_paise").notNull().default(0),
+    currentPackagingPaise: integer("current_packaging_paise").notNull().default(0),
+    currentOtherPaise: integer("current_other_paise").notNull().default(0),
+    currentGstPaise: integer("current_gst_paise").notNull(),
+    currentLandedTotalPaise: integer("current_landed_total_paise").notNull(),
+    currentLandedUnitPaise: integer("current_landed_unit_paise").notNull(),
+    currentDeliveryDays: integer("current_delivery_days"),
+    currentPaymentTerms: text("current_payment_terms").notNull().default(""),
+    currentCreditDays: integer("current_credit_days"),
+    currentMoq: integer("current_moq"),
+    roundCount: integer("round_count").notNull().default(0),
+    submittedBy: text("submitted_by").references(() => users.id),
+    submittedAt: text("submitted_at"),
+    approvedBy: text("approved_by").references(() => users.id),
+    approvedAt: text("approved_at"),
+    overrideReason: text("override_reason").notNull().default(""),
+    outcomeNote: text("outcome_note").notNull().default(""),
+    createdBy: text("created_by")
+      .notNull()
+      .references(() => users.id),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("negotiations_quote_idx").on(table.quoteId),
+    index("negotiations_org_req_idx").on(table.orgId, table.requirementId),
+    index("negotiations_org_supplier_idx").on(table.orgId, table.supplierId),
+    index("negotiations_org_status_idx").on(table.orgId, table.status),
+  ],
+);
+
+export const negotiationRounds = sqliteTable(
+  "negotiation_rounds",
+  {
+    id: text("id").primaryKey(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    negotiationId: text("negotiation_id")
+      .notNull()
+      .references(() => negotiations.id, { onDelete: "cascade" }),
+    roundNumber: integer("round_number").notNull(),
+    actor: text("actor").$type<RoundActor>().notNull(),
+    kind: text("kind").$type<RoundKind>().notNull(),
+    unitPricePaise: integer("unit_price_paise").notNull(),
+    gstRateBp: integer("gst_rate_bp").notNull().default(0),
+    gstIncluded: integer("gst_included", { mode: "boolean" }).notNull().default(false),
+    transportPaise: integer("transport_paise").notNull().default(0),
+    packagingPaise: integer("packaging_paise").notNull().default(0),
+    otherPaise: integer("other_paise").notNull().default(0),
+    gstPaise: integer("gst_paise").notNull(),
+    landedTotalPaise: integer("landed_total_paise").notNull(),
+    landedUnitPaise: integer("landed_unit_paise").notNull(),
+    deliveryDays: integer("delivery_days"),
+    paymentTerms: text("payment_terms").notNull().default(""),
+    creditDays: integer("credit_days"),
+    moq: integer("moq"),
+    qualityTerms: text("quality_terms").notNull().default(""),
+    message: text("message").notNull().default(""),
+    rationale: text("rationale").notNull().default(""),
+    createdBy: text("created_by")
+      .notNull()
+      .references(() => users.id),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [
+    index("rounds_org_neg_idx").on(table.orgId, table.negotiationId, table.roundNumber),
+    uniqueIndex("rounds_neg_num_idx").on(table.negotiationId, table.roundNumber),
+  ],
+);
+
 export const auditLog = sqliteTable(
   "audit_log",
   {
@@ -217,6 +322,8 @@ export const schema = {
   requirements,
   outreach,
   quotes,
+  negotiations,
+  negotiationRounds,
   auditLog,
 };
 
@@ -226,3 +333,5 @@ export type Supplier = typeof suppliers.$inferSelect;
 export type Requirement = typeof requirements.$inferSelect;
 export type Quote = typeof quotes.$inferSelect;
 export type Outreach = typeof outreach.$inferSelect;
+export type Negotiation = typeof negotiations.$inferSelect;
+export type NegotiationRound = typeof negotiationRounds.$inferSelect;

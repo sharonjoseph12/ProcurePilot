@@ -251,7 +251,7 @@ export function RequirementComposer({
         <Field
           label="Maximum unit price"
           htmlFor="maxUnitPrice"
-          hint="Optional walk-away price for later negotiation phases."
+          hint="Optional walk-away limit enforced during negotiation and approval."
         >
           <input
             className="input"

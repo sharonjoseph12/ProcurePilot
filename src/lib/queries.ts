@@ -1,8 +1,10 @@
-import { and, count, desc, eq, ne, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, ne, sql } from "drizzle-orm";
 import { getTableColumns } from "drizzle-orm";
 import { getDb } from "./db";
 import {
   auditLog,
+  negotiationRounds,
+  negotiations,
   outreach,
   organizations,
   quotes,
@@ -10,6 +12,7 @@ import {
   suppliers,
   users,
 } from "./db/schema";
+import { parseCreditDays, type PastSupplierNegotiation } from "./negotiation";
 
 const quoteCount = sql<number>`(
   select count(*) from quotes
@@ -240,14 +243,219 @@ export function getDashboard(orgId: string) {
     .limit(8)
     .all();
 
+  const ongoingNegotiations = db
+    .select({ value: count() })
+    .from(negotiations)
+    .where(
+      and(
+        eq(negotiations.orgId, orgId),
+        sql`${negotiations.status} in ('active','pending_approval')`,
+      ),
+    )
+    .get();
+
+  const pendingApprovals = db
+    .select({ value: count() })
+    .from(negotiations)
+    .where(
+      and(
+        eq(negotiations.orgId, orgId),
+        eq(negotiations.status, "pending_approval"),
+      ),
+    )
+    .get();
+
+  const negotiationItems = db
+    .select({
+      id: negotiations.id,
+      status: negotiations.status,
+      currentLandedUnitPaise: negotiations.currentLandedUnitPaise,
+      currentLandedTotalPaise: negotiations.currentLandedTotalPaise,
+      roundCount: negotiations.roundCount,
+      updatedAt: negotiations.updatedAt,
+      requirementId: requirements.id,
+      requirementTitle: requirements.title,
+      unit: requirements.unit,
+      supplierName: suppliers.name,
+    })
+    .from(negotiations)
+    .innerJoin(requirements, eq(requirements.id, negotiations.requirementId))
+    .innerJoin(suppliers, eq(suppliers.id, negotiations.supplierId))
+    .where(
+      and(
+        eq(negotiations.orgId, orgId),
+        sql`${negotiations.status} in ('active','pending_approval')`,
+      ),
+    )
+    .orderBy(desc(negotiations.updatedAt))
+    .limit(5)
+    .all();
+
   return {
     activeRequirements: active?.value ?? 0,
     quotesRecorded: quoteTotal?.value ?? 0,
     suppliers: supplierTotal?.value ?? 0,
     awaitingReply: awaitingReply?.value ?? 0,
+    ongoingNegotiations: ongoingNegotiations?.value ?? 0,
+    pendingApprovals: pendingApprovals?.value ?? 0,
     recent,
+    negotiationItems,
     activity,
   };
+}
+
+export function getNegotiations(orgId: string, limit?: number) {
+  const query = getDb()
+    .select({
+      ...getTableColumns(negotiations),
+      requirementTitle: requirements.title,
+      productName: requirements.productName,
+      quantity: requirements.quantity,
+      unit: requirements.unit,
+      supplierName: suppliers.name,
+      initialLandedUnitPaise: quotes.landedUnitPaise,
+      initialLandedTotalPaise: quotes.landedTotalPaise,
+    })
+    .from(negotiations)
+    .innerJoin(requirements, eq(requirements.id, negotiations.requirementId))
+    .innerJoin(suppliers, eq(suppliers.id, negotiations.supplierId))
+    .innerJoin(quotes, eq(quotes.id, negotiations.quoteId))
+    .where(eq(negotiations.orgId, orgId))
+    .orderBy(desc(negotiations.updatedAt));
+  return limit ? query.limit(limit).all() : query.all();
+}
+
+export function getNegotiationsForRequirement(orgId: string, requirementId: string) {
+  return getDb()
+    .select({
+      ...getTableColumns(negotiations),
+      supplierName: suppliers.name,
+    })
+    .from(negotiations)
+    .innerJoin(suppliers, eq(suppliers.id, negotiations.supplierId))
+    .where(
+      and(
+        eq(negotiations.orgId, orgId),
+        eq(negotiations.requirementId, requirementId),
+      ),
+    )
+    .orderBy(desc(negotiations.updatedAt))
+    .all();
+}
+
+export function getNegotiationDetail(orgId: string, id: string) {
+  const db = getDb();
+  const negotiation = db
+    .select()
+    .from(negotiations)
+    .where(and(eq(negotiations.orgId, orgId), eq(negotiations.id, id)))
+    .get();
+  if (!negotiation) return null;
+
+  const requirement = getRequirement(orgId, negotiation.requirementId);
+  const supplier = getSupplier(orgId, negotiation.supplierId);
+  const quote = db
+    .select()
+    .from(quotes)
+    .where(and(eq(quotes.orgId, orgId), eq(quotes.id, negotiation.quoteId)))
+    .get();
+  if (!requirement || !supplier || !quote) return null;
+
+  const rounds = db
+    .select()
+    .from(negotiationRounds)
+    .where(
+      and(
+        eq(negotiationRounds.orgId, orgId),
+        eq(negotiationRounds.negotiationId, negotiation.id),
+      ),
+    )
+    .orderBy(asc(negotiationRounds.roundNumber))
+    .all();
+
+  const submitter = negotiation.submittedBy
+    ? db
+        .select({ name: users.name })
+        .from(users)
+        .where(eq(users.id, negotiation.submittedBy))
+        .get()
+    : null;
+  const approver = negotiation.approvedBy
+    ? db
+        .select({ name: users.name })
+        .from(users)
+        .where(eq(users.id, negotiation.approvedBy))
+        .get()
+    : null;
+
+  return {
+    negotiation,
+    requirement,
+    supplier,
+    quote,
+    rounds,
+    submittedByName: submitter?.name ?? null,
+    approvedByName: approver?.name ?? null,
+  };
+}
+
+export function getSupplierNegotiationHistory(
+  orgId: string,
+  supplierId: string,
+  excludeNegotiationId?: string,
+) {
+  const rows = getDb()
+    .select({
+      id: negotiations.id,
+      status: negotiations.status,
+      roundCount: negotiations.roundCount,
+      currentLandedUnitPaise: negotiations.currentLandedUnitPaise,
+      currentLandedTotalPaise: negotiations.currentLandedTotalPaise,
+      currentTransportPaise: negotiations.currentTransportPaise,
+      currentCreditDays: negotiations.currentCreditDays,
+      currentPaymentTerms: negotiations.currentPaymentTerms,
+      createdAt: negotiations.createdAt,
+      updatedAt: negotiations.updatedAt,
+      requirementId: requirements.id,
+      requirementTitle: requirements.title,
+      productName: requirements.productName,
+      productKey: requirements.productKey,
+      unit: requirements.unit,
+      initialUnitPricePaise: quotes.unitPricePaise,
+      initialLandedUnitPaise: quotes.landedUnitPaise,
+      initialLandedTotalPaise: quotes.landedTotalPaise,
+      initialTransportPaise: quotes.transportPaise,
+      initialPaymentTerms: quotes.paymentTerms,
+    })
+    .from(negotiations)
+    .innerJoin(requirements, eq(requirements.id, negotiations.requirementId))
+    .innerJoin(quotes, eq(quotes.id, negotiations.quoteId))
+    .where(
+      and(
+        eq(negotiations.orgId, orgId),
+        eq(negotiations.supplierId, supplierId),
+        excludeNegotiationId ? ne(negotiations.id, excludeNegotiationId) : undefined,
+      ),
+    )
+    .orderBy(desc(negotiations.createdAt))
+    .all();
+
+  const pastRecords: PastSupplierNegotiation[] = rows.map((row) => ({
+    id: row.id,
+    productKey: row.productKey,
+    status: row.status,
+    initialUnitPricePaise: row.initialUnitPricePaise,
+    initialLandedUnitPaise: row.initialLandedUnitPaise,
+    finalLandedUnitPaise: row.currentLandedUnitPaise,
+    initialTransportPaise: row.initialTransportPaise,
+    finalTransportPaise: row.currentTransportPaise,
+    initialCreditDays: parseCreditDays(row.initialPaymentTerms),
+    finalCreditDays: row.currentCreditDays ?? parseCreditDays(row.currentPaymentTerms),
+    roundCount: row.roundCount,
+    createdAt: row.createdAt,
+  }));
+
+  return { rows, pastRecords };
 }
 
 export function getAuditLog(orgId: string, limit = 100) {

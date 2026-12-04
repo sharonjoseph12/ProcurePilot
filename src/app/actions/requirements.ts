@@ -143,6 +143,11 @@ export async function setRequirementStatus(
     )
     .get();
   if (!existing) return actionError("Requirement not found.");
+  if (parsed.data.status === "approved") {
+    return actionError(
+      "Approve a supplier quote or negotiated agreement instead of setting approved manually.",
+    );
+  }
   if (!canTransition(existing.status, parsed.data.status)) {
     return actionError(
       `Cannot move a ${existing.status} requirement to ${parsed.data.status}.`,

@@ -91,7 +91,7 @@ export default async function SettingsPage({
                 <Field
                   label="Approval threshold"
                   htmlFor="approvalThreshold"
-                  hint="Stored now, used to gate purchase orders in Phase 3. It does not block anything yet."
+                  hint="Agreements whose landed total exceeds this amount require an owner to approve; buyers submit them for owner approval. Set 0 for no threshold."
                   full
                 >
                   <input

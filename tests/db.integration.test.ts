@@ -13,6 +13,8 @@ describe("database bootstrap", () => {
     expect(names).toContain("organizations");
     expect(names).toContain("requirements");
     expect(names).toContain("quotes");
+    expect(names).toContain("negotiations");
+    expect(names).toContain("negotiation_rounds");
     expect(names).toContain("audit_log");
     sqlite.close();
   });
@@ -157,5 +159,56 @@ describe("tenant-scoped queries", () => {
     expect(rows[0]?.landedTotalPaise).toBe(58_830_000);
     expect(rows[0]?.landedUnitPaise).toBe(29_415);
     expect(queries.getSupplierMetrics(orgA, supplierA).quoteCount).toBe(1);
+  });
+
+  it("isolates negotiations and enforces one negotiation per quote", () => {
+    const negId = randomUUID();
+    db.insert(schema.negotiations)
+      .values({
+        id: negId,
+        orgId: orgA,
+        requirementId: requirementA,
+        quoteId: quoteA,
+        supplierId: supplierA,
+        targetUnitPaise: 28_000,
+        maxUnitPaise: 29_500,
+        openingUnitPaise: 26_500,
+        currentUnitPricePaise: 28_000,
+        currentGstRateBp: 500,
+        currentGstIncluded: false,
+        currentTransportPaise: 30_000,
+        currentGstPaise: landed.gstPaise,
+        currentLandedTotalPaise: landed.landedTotalPaise,
+        currentLandedUnitPaise: landed.landedUnitPaise,
+        createdBy: userA,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .run();
+
+    expect(queries.getNegotiations(orgA)).toHaveLength(1);
+    expect(queries.getNegotiations(orgB)).toHaveLength(0);
+    expect(queries.getNegotiationDetail(orgB, negId)).toBeNull();
+    expect(() =>
+      db
+        .insert(schema.negotiations)
+        .values({
+          id: randomUUID(),
+          orgId: orgA,
+          requirementId: requirementA,
+          quoteId: quoteA,
+          supplierId: supplierA,
+          targetUnitPaise: 28_000,
+          openingUnitPaise: 26_500,
+          currentUnitPricePaise: 28_000,
+          currentGstPaise: landed.gstPaise,
+          currentLandedTotalPaise: landed.landedTotalPaise,
+          currentLandedUnitPaise: landed.landedUnitPaise,
+          createdBy: userA,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .run(),
+    ).toThrow();
   });
 });

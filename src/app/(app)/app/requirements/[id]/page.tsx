@@ -1,12 +1,14 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { startNegotiation, submitAgreement } from "@/app/actions/negotiations";
 import { draftOutreach, updateOutreach } from "@/app/actions/outreach";
 import { createQuote } from "@/app/actions/quotes";
 import { setRequirementStatus } from "@/app/actions/requirements";
 import { ActionForm } from "@/components/action-form";
 import { CopyButton } from "@/components/copy-button";
 import { QuoteComposer } from "@/components/quote-composer";
+import { SupplierEvaluator } from "@/components/supplier-evaluator";
 import {
   Badge,
   BenchmarkBar,
@@ -14,6 +16,7 @@ import {
   EmptyState,
   Fact,
   Field,
+  NegotiationStatusBadge,
   PageHeader,
   PositionBadge,
   SourceNote,
@@ -22,11 +25,15 @@ import {
 import { classifyQuote, computeBenchmark } from "@/lib/benchmark";
 import type { RequirementStatus } from "@/lib/db/schema";
 import { formatDate, formatDateTime, formatINR } from "@/lib/format";
+import { parseCreditDays, type SupplierCandidate } from "@/lib/negotiation";
 import {
   getBenchmarkObservations,
+  getNegotiationsForRequirement,
   getOutreachForRequirement,
   getQuotesForRequirement,
   getRequirement,
+  getSupplierMetrics,
+  getSupplierNegotiationHistory,
   getSuppliers,
 } from "@/lib/queries";
 import { requireUser } from "@/lib/session";
@@ -73,6 +80,16 @@ export default async function RequirementPage({
   if (!requirement) notFound();
 
   const quotes = getQuotesForRequirement(user.orgId, requirement.id);
+  const requirementNegotiations = getNegotiationsForRequirement(
+    user.orgId,
+    requirement.id,
+  );
+  const negByQuote = new Map(
+    requirementNegotiations.map((item) => [item.quoteId, item]),
+  );
+  const settledOrPending = requirementNegotiations.find(
+    (item) => item.status === "agreed" || item.status === "pending_approval",
+  );
   const outreachRows = getOutreachForRequirement(user.orgId, requirement.id);
   const suppliers = getSuppliers(user.orgId);
   const contacted = new Set(outreachRows.map((row) => row.supplierId));
@@ -81,6 +98,36 @@ export default async function RequirementPage({
     getBenchmarkObservations(user.orgId, requirement.productKey),
   );
   const showPositions = benchmark !== null && benchmark.confidence !== "insufficient";
+  const canWrite = user.role !== "viewer";
+  const requirementOpen =
+    requirement.status !== "approved" &&
+    requirement.status !== "closed" &&
+    requirement.status !== "cancelled";
+
+  const candidates: SupplierCandidate[] = quotes.map((quote) => {
+    const neg = negByQuote.get(quote.id) ?? null;
+    const metrics = getSupplierMetrics(user.orgId, quote.supplierId);
+    const { pastRecords } = getSupplierNegotiationHistory(user.orgId, quote.supplierId);
+    const paymentTerms = neg ? neg.currentPaymentTerms : quote.paymentTerms;
+    return {
+      quoteId: quote.id,
+      negotiationId: neg?.id ?? null,
+      negotiationStatus: neg?.status ?? null,
+      supplierId: quote.supplierId,
+      supplierName: quote.supplierName,
+      supplierVerification: quote.supplierVerification,
+      initialLandedUnitPaise: quote.landedUnitPaise,
+      effectiveLandedUnitPaise: neg ? neg.currentLandedUnitPaise : quote.landedUnitPaise,
+      effectiveLandedTotalPaise: neg ? neg.currentLandedTotalPaise : quote.landedTotalPaise,
+      deliveryDays: neg ? neg.currentDeliveryDays : quote.deliveryDays,
+      paymentTerms,
+      creditDays: neg?.currentCreditDays ?? parseCreditDays(paymentTerms),
+      moq: neg ? neg.currentMoq : quote.moq,
+      roundCount: neg?.roundCount ?? 0,
+      responseRate: metrics.responseRate,
+      agreedNegotiationCount: pastRecords.filter((r) => r.status === "agreed").length,
+    };
+  });
 
   return (
     <div className="app-page">
@@ -142,6 +189,32 @@ export default async function RequirementPage({
           </Fact>
         </div>
       </Card>
+
+      {settledOrPending ? (
+        <section className="card card-tight" style={{ background: "var(--wash)" }}>
+          <div className="spread">
+            <div className="stack-sm" style={{ gap: "0.2rem" }}>
+              <div className="row">
+                <NegotiationStatusBadge status={settledOrPending.status} />
+                <strong>{settledOrPending.supplierName}</strong>
+              </div>
+              <p className="meta">
+                {settledOrPending.status === "agreed"
+                  ? `Approved agreement at ${formatINR(settledOrPending.currentLandedUnitPaise)}/${requirement.unit} (${formatINR(settledOrPending.currentLandedTotalPaise)} total).`
+                  : `Submitted for owner approval at ${formatINR(settledOrPending.currentLandedUnitPaise)}/${requirement.unit} (${formatINR(settledOrPending.currentLandedTotalPaise)} total).`}
+              </p>
+            </div>
+            <Link
+              className="btn btn-sm"
+              href={`/app/negotiations/${settledOrPending.id}`}
+            >
+              {settledOrPending.status === "pending_approval"
+                ? "Review approval"
+                : "View agreement"}
+            </Link>
+          </div>
+        </section>
+      ) : null}
 
       <Card
         title="Price memory"
@@ -239,48 +312,93 @@ export default async function RequirementPage({
                     <th>Landed total</th>
                     <th>Delivery</th>
                     {showPositions ? <th>Vs range</th> : null}
+                    <th>Negotiation</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {quotes.map((quote, index) => (
-                    <tr key={quote.id}>
-                      <td className="num">{index + 1}</td>
-                      <td>
-                        <Link className="link" href={`/app/suppliers/${quote.supplierId}`}>
-                          {quote.supplierName}
-                        </Link>
-                        <div className="row" style={{ gap: "0.35rem", marginTop: "0.2rem" }}>
-                          {index === 0 ? <Badge tone="solid">Best landed</Badge> : null}
-                          <span className="meta">
-                            {quote.supplierVerification === "verified" ? "Verified" : "Unverified"}
-                          </span>
-                        </div>
-                      </td>
-                      <td className="num">{formatINR(quote.unitPricePaise)}</td>
-                      <td className="num">
-                        {formatINR(quote.gstPaise)}
-                        <div className="meta">
-                          {gstLabel(quote.gstRateBp)} {quote.gstIncluded ? "incl." : "extra"}
-                        </div>
-                      </td>
-                      <td className="num">{formatINR(quote.transportPaise)}</td>
-                      <td className="num">
-                        <strong>{formatINR(quote.landedUnitPaise)}</strong>
-                        <div className="meta">per {requirement.unit}</div>
-                      </td>
-                      <td className="num">{formatINR(quote.landedTotalPaise)}</td>
-                      <td className="num">
-                        {quote.deliveryDays ? `${quote.deliveryDays} days` : "—"}
-                      </td>
-                      {showPositions && benchmark ? (
+                  {quotes.map((quote, index) => {
+                    const neg = negByQuote.get(quote.id);
+                    return (
+                      <tr key={quote.id}>
+                        <td className="num">{index + 1}</td>
                         <td>
-                          <PositionBadge
-                            position={classifyQuote(quote.landedUnitPaise, benchmark)}
-                          />
+                          <Link className="link" href={`/app/suppliers/${quote.supplierId}`}>
+                            {quote.supplierName}
+                          </Link>
+                          <div className="row" style={{ gap: "0.35rem", marginTop: "0.2rem" }}>
+                            {index === 0 ? <Badge tone="solid">Best landed</Badge> : null}
+                            <span className="meta">
+                              {quote.supplierVerification === "verified" ? "Verified" : "Unverified"}
+                            </span>
+                          </div>
                         </td>
-                      ) : null}
-                    </tr>
-                  ))}
+                        <td className="num">{formatINR(quote.unitPricePaise)}</td>
+                        <td className="num">
+                          {formatINR(quote.gstPaise)}
+                          <div className="meta">
+                            {gstLabel(quote.gstRateBp)} {quote.gstIncluded ? "incl." : "extra"}
+                          </div>
+                        </td>
+                        <td className="num">{formatINR(quote.transportPaise)}</td>
+                        <td className="num">
+                          <strong>{formatINR(quote.landedUnitPaise)}</strong>
+                          <div className="meta">per {requirement.unit}</div>
+                        </td>
+                        <td className="num">{formatINR(quote.landedTotalPaise)}</td>
+                        <td className="num">
+                          {quote.deliveryDays ? `${quote.deliveryDays} days` : "—"}
+                        </td>
+                        {showPositions && benchmark ? (
+                          <td>
+                            <PositionBadge
+                              position={classifyQuote(quote.landedUnitPaise, benchmark)}
+                            />
+                          </td>
+                        ) : null}
+                        <td>
+                          {neg ? (
+                            <div className="stack-sm" style={{ gap: "0.35rem" }}>
+                              <NegotiationStatusBadge status={neg.status} />
+                              {neg.currentLandedUnitPaise !== quote.landedUnitPaise ? (
+                                <div className="meta mono">
+                                  Now {formatINR(neg.currentLandedUnitPaise)}
+                                </div>
+                              ) : null}
+                              <Link
+                                className="link-button"
+                                href={`/app/negotiations/${neg.id}`}
+                              >
+                                Open negotiation
+                              </Link>
+                            </div>
+                          ) : canWrite && requirementOpen ? (
+                            <div className="stack-sm" style={{ gap: "0.35rem" }}>
+                              <ActionForm
+                                action={startNegotiation}
+                                submitLabel="Negotiate"
+                                submitClassName="btn btn-sm"
+                                inline
+                              >
+                                <input type="hidden" name="quoteId" value={quote.id} />
+                              </ActionForm>
+                              {!settledOrPending ? (
+                                <ActionForm
+                                  action={submitAgreement}
+                                  submitLabel="Approve"
+                                  submitClassName="btn btn-ghost btn-sm"
+                                  inline
+                                >
+                                  <input type="hidden" name="quoteId" value={quote.id} />
+                                </ActionForm>
+                              ) : null}
+                            </div>
+                          ) : (
+                            <span className="meta">No negotiation</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -361,6 +479,14 @@ export default async function RequirementPage({
           </details>
         )}
       </section>
+
+      {quotes.length > 0 ? (
+        <SupplierEvaluator
+          candidates={candidates}
+          benchmark={benchmark}
+          unit={requirement.unit}
+        />
+      ) : null}
 
       <Card
         title="Supplier outreach"

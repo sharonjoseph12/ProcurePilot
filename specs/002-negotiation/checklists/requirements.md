@@ -2,7 +2,7 @@
 
 **Purpose**: Validate specification completeness and quality before proceeding to planning
 **Created**: 2026-12-05
-**Feature**: [spec.md](file:///home/sharon/Projects/ProcurePilot/specs/002-negotiation/spec.md)
+**Feature**: [spec.md](../spec.md)
 
 ## Content Quality
 
@@ -31,4 +31,6 @@
 
 ## Notes
 
-- All validation checks passed; ready for `/speckit-plan`.
+- Items marked incomplete require spec updates before `/speckit-clarify` or `/speckit-plan`
+- Deterministic rules (not an LLM) are an explicit assumption inherited from the constitution, not
+  an implementation leak.

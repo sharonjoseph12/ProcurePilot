@@ -1,7 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { EmptyState, PageHeader, Stat, StatusBadge } from "@/components/ui";
-import { formatDate, formatDateTime } from "@/lib/format";
+import {
+  EmptyState,
+  NegotiationStatusBadge,
+  PageHeader,
+  Stat,
+  StatusBadge,
+} from "@/components/ui";
+import { formatDate, formatDateTime, formatINR } from "@/lib/format";
 import { getDashboard } from "@/lib/queries";
 import { requireUser } from "@/lib/session";
 
@@ -50,11 +56,19 @@ export default async function DashboardPage() {
           hint="Sourcing, quoted, or negotiating"
         />
         <Stat
+          label="Ongoing negotiations"
+          value={data.ongoingNegotiations}
+          hint={
+            data.pendingApprovals > 0
+              ? `${data.pendingApprovals} awaiting owner approval`
+              : "Active commercial rounds"
+          }
+        />
+        <Stat
           label="Quotes recorded"
           value={data.quotesRecorded}
-          hint="Landed costs on record"
+          hint={`${data.suppliers} supplier${data.suppliers === 1 ? "" : "s"} in directory`}
         />
-        <Stat label="Suppliers" value={data.suppliers} hint="In your directory" />
         <Stat
           label="Awaiting reply"
           value={data.awaitingReply}
@@ -101,6 +115,49 @@ export default async function DashboardPage() {
               </div>
             </div>
           ) : null}
+        </section>
+      ) : null}
+
+      {data.negotiationItems.length > 0 ? (
+        <section className="stack">
+          <div className="spread">
+            <h2 style={{ fontSize: "1.35rem" }}>Ongoing negotiations</h2>
+            <Link className="link-button" href="/app/negotiations">
+              All negotiations
+            </Link>
+          </div>
+          <div className="table-wrap">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Requirement</th>
+                  <th>Supplier</th>
+                  <th>Current / unit</th>
+                  <th>Rounds</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.negotiationItems.map((item) => (
+                  <tr key={item.id}>
+                    <td>
+                      <Link className="link" href={`/app/negotiations/${item.id}`}>
+                        {item.requirementTitle}
+                      </Link>
+                    </td>
+                    <td>{item.supplierName}</td>
+                    <td className="num">
+                      {formatINR(item.currentLandedUnitPaise)} / {item.unit}
+                    </td>
+                    <td className="num">{item.roundCount}</td>
+                    <td>
+                      <NegotiationStatusBadge status={item.status} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </section>
       ) : null}
 

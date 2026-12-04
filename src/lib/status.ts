@@ -1,4 +1,4 @@
-import type { RequirementStatus } from "./db/schema";
+import type { NegotiationStatus, RequirementStatus } from "./db/schema";
 
 export const REQUIREMENT_STATUS_LABELS: Record<RequirementStatus, string> = {
   draft: "Draft",
@@ -13,11 +13,19 @@ export const REQUIREMENT_STATUS_LABELS: Record<RequirementStatus, string> = {
 export const REQUIREMENT_TRANSITIONS: Record<RequirementStatus, RequirementStatus[]> = {
   draft: ["sourcing", "cancelled"],
   sourcing: ["quoted", "negotiating", "closed", "cancelled"],
-  quoted: ["negotiating", "approved", "closed", "cancelled"],
-  negotiating: ["approved", "closed", "cancelled"],
+  quoted: ["negotiating", "closed", "cancelled"],
+  negotiating: ["closed", "cancelled"],
   approved: ["closed"],
   closed: [],
   cancelled: [],
+};
+
+export const NEGOTIATION_STATUS_LABELS: Record<NegotiationStatus, string> = {
+  active: "Active",
+  pending_approval: "Pending approval",
+  agreed: "Agreed",
+  walked_away: "Walked away",
+  rejected: "Rejected",
 };
 
 export function nextStatuses(status: RequirementStatus): RequirementStatus[] {

@@ -4,87 +4,63 @@ Last updated: 2026-12-05
 
 ## Where we are
 
-**Phase 1 — Procurement core: complete + visual pass verified.** All of `specs/001-procurement-core/tasks.md` (T001–T037)
-and a headless Firefox visual pass across desktop (`1280x900`) and mobile (`375x812`) are complete.
-Next: Phase 2 (negotiation intelligence).
+**Phase 1 (Procurement core) & Phase 2 (Negotiation intelligence): complete.** All of
+`specs/001-procurement-core/tasks.md` (T001–T037) and `specs/002-negotiation/tasks.md` (T001–T022)
+are implemented, unit/integration tested, visually verified in headless Firefox, and building.
+Phase 3 (purchase lifecycle and memory) has not started.
 
-## Checks (last run 2026-12-05)
+## Checks (last run 2026-12-05 01:15 IST)
 
 | Command | Result |
 | --- | --- |
 | `pnpm typecheck` | clean |
-| `pnpm test` | 7 files, 48 tests passing |
+| `pnpm test` | 8 files, 62 tests passing |
 | `pnpm lint` | clean (0 errors, 0 warnings) |
-| `pnpm build` | success, 15 routes |
+| `pnpm build` | success, 17 routes |
 
 Built routes: `/`, `/login`, `/register`, `/app`, `/app/requirements`, `/app/requirements/new`,
-`/app/requirements/[id]`, `/app/requirements/[id]/edit`, `/app/suppliers`,
-`/app/suppliers/new`, `/app/suppliers/[id]`, `/app/suppliers/[id]/edit`, `/app/audit`,
-`/app/settings`, plus `_not-found`.
+`/app/requirements/[id]`, `/app/requirements/[id]/edit`, `/app/negotiations`,
+`/app/negotiations/[id]`, `/app/suppliers`, `/app/suppliers/new`, `/app/suppliers/[id]`,
+`/app/suppliers/[id]/edit`, `/app/audit`, `/app/settings`, plus `_not-found`.
 
 ## What exists
 
-Foundation
-- `src/lib/db/schema.ts` — organizations, users, sessions, login_attempts, suppliers,
-  requirements, quotes, outreach, audit_log. All child tables carry `org_id`.
-- `src/lib/db/index.ts` — opens SQLite (WAL), applies `drizzle/` migrations on open.
-  `createDb(path)` for tests (`:memory:`), `getDb()` process singleton.
-- `src/lib/db/migrate.ts` + `pnpm db:migrate` for an explicit migration run.
+Foundation & Domain (Phase 1 + Phase 2)
+- `src/lib/db/schema.ts` — `organizations`, `users`, `sessions`, `login_attempts`, `suppliers`,
+  `requirements`, `quotes`, `outreach`, `negotiations`, `negotiation_rounds`, `audit_log`.
+- `drizzle/0000_fresh_the_hood.sql` and `drizzle/0001_furry_ronan.sql` — applied automatically on open.
 - `src/lib/money.ts` — integer paise, `computeLandedCost`, `normalizeProductKey`, parsers.
-- `src/lib/format.ts` — INR/date formatting, `paiseToRupeeInput`, `todayIST`.
+- `src/lib/format.ts` — INR/date formatting (`formatDate` handles both `YYYY-MM-DD` and UTC ISO timestamps in `Asia/Kolkata`; `formatINR` uses 0 decimals for whole rupees and 2 decimals when paise are non-zero).
+- `src/lib/negotiation.ts` — deterministic supplier negotiation profile (`< 2` completed marked insufficient), strategy derivation, multi-variable simulator scenarios (no unvalidated probabilities), counteroffer draft generation (omits walk-away), policy evaluation (`approvalThresholdPaise` + `maxUnitPaise`), and multi-factor supplier evaluation.
+- `src/lib/requirement-parser.ts`, `src/lib/quote-parser.ts`, `src/lib/benchmark.ts`, `src/lib/auth.ts`, `src/lib/session.ts`, `src/lib/queries.ts`, `src/lib/validation.ts`, `src/lib/status.ts`, `src/lib/outreach.ts`, `src/lib/audit.ts`.
 
-Domain
-- `src/lib/requirement-parser.ts` — deterministic extraction of quantity/unit, target price,
-  delivery date, location, quality notes, specs, with warnings.
-- `src/lib/quote-parser.ts` — deterministic quote extraction plus `generateOutreachMessage`,
-  which never includes the buyer's target price.
-- `src/lib/benchmark.ts` — median/P25/P75, sample-size confidence, quote classification.
-- `src/lib/auth.ts` — scrypt hashing, opaque session tokens (stored as SHA-256).
-- `src/lib/session.ts` — cookie session, `requireUser`, `requireOwner`, login throttling.
-- `src/lib/queries.ts` — every read scoped by `org_id`: dashboard, requirements, suppliers,
-  quotes, outreach, benchmark observations, audit log.
-- `src/lib/validation.ts`, `action-state.ts`, `status.ts`, `outreach.ts`, `audit.ts`.
-
-Server actions (`src/app/actions/`) — auth, requirements, suppliers, quotes, outreach, settings.
-Each validates with Zod, enforces role and tenant, writes an audit row inside the transaction,
-then redirects.
+Server actions (`src/app/actions/`)
+- `auth.ts`, `requirements.ts`, `suppliers.ts`, `quotes.ts`, `outreach.ts`, `settings.ts`, `negotiations.ts`.
+- Every mutation checks role (`viewer` rejected), scopes by `org_id`, recomputes paise totals server-side, writes an audit row inside the transaction, and redirects.
+- Manual `"approved"` via `setRequirementStatus` is blocked; approvals flow exclusively through `submitAgreement` (`src/app/actions/negotiations.ts`), enforcing `organizations.approvalThresholdPaise` (owner gate) and `maxUnitPaise` (walk-away + owner override reason).
 
 UI
-- `src/app/globals.css` — the two-color design system (ink `#14201A`, paper `#F4F1E9`):
-  shell, cards, stats, tables, badges, benchmark bar, sidebar, auth shell, responsive rules.
-- Marketing landing `src/app/page.tsx`; auth pages; app shell with sidebar and role badge.
-- Requirement composer with client-side extraction and Web Speech dictation.
-- Quote composer with live landed-cost preview.
-- Requirement detail: benchmark bar, ranked quote table, source-message disclosures, outreach
-  threads with copy-to-clipboard and status transitions.
-- Supplier detail: observed metrics only; delivery/quality shown as "not yet measured".
+- `src/app/globals.css` — two-color design system (`#14201A` ink, `#F4F1E9` paper) with `@layer base` properly ordered beneath `@layer components`, wrapped mobile nav, and `.table-compact`.
+- `src/components/negotiation-workbench.tsx` — interactive simulator scenarios, live integer-paise what-if preview, scenario-to-counteroffer loading, draft message generator, and copy button.
+- `src/components/supplier-evaluator.tsx` — priority toggle (`balanced`, `lowest_cost`, `fastest_delivery`, `verified_terms`) using latest negotiated offers and honest trade-offs.
+- `src/app/(app)/app/negotiations/` — negotiations list and conversation/ledger workspace (`[id]/page.tsx`) with supplier profile, editable strategy bounds, round ledger, workbench, and policy gate.
+- Dashboard (`app/page.tsx`), Requirement detail (`requirements/[id]/page.tsx`), Supplier intelligence (`suppliers/[id]/page.tsx`), and Settings (`settings/page.tsx`) updated for Phase 2.
 
 Tests
-- `tests/money.test.ts`, `requirement-parser.test.ts`, `quote-parser.test.ts`,
-  `benchmark.test.ts`, `auth.test.ts` — pure logic.
-- `tests/db.integration.test.ts` — migrations, tenant isolation, landed-cost persistence.
-- `tests/actions.integration.test.ts` — real server actions against an in-memory DB with
-  `next/headers` and `next/navigation` mocked: register → login → supplier → requirement →
-  quote → outreach → audit, plus duplicate email, throttling, viewer denial, foreign-supplier
-  rejection, invalid status transition.
+- `tests/money.test.ts`, `requirement-parser.test.ts`, `quote-parser.test.ts`, `benchmark.test.ts`, `auth.test.ts`, `negotiation.test.ts` — pure logic.
+- `tests/db.integration.test.ts` — migrations, tenant isolation, landed-cost & negotiation constraints.
+- `tests/actions.integration.test.ts` — end-to-end server actions for procurement core and negotiation/policy flow.
 
 Spec Kit
-- `specs/001-procurement-core/` (spec, plan, research, data-model, contracts, tasks — all tasks
-  checked), `.specify/memory/constitution.md`, `.specify/feature.json`, `docs/ROADMAP.md`.
+- `specs/001-procurement-core/` and `specs/002-negotiation/` (all tasks checked), `.specify/memory/constitution.md`, `.specify/feature.json`, `docs/ROADMAP.md`.
 
 ## Decisions worth remembering
 
-- SQLite + one writer process. `shortcut:` comment in `src/lib/db/index.ts` marks the upgrade
-  point (PostgreSQL, Phase 5).
-- Deterministic regex parsers in Phase 1; LLM/OCR extraction is Phase 4. Parsers run in the
-  browser so the buyer always reviews before saving.
-- GST stored in basis points (0–2800). Landed cost = goods + GST (added or extracted) + freight
-  + packaging + other, divided by quantity, rounded half-up per line.
-- Product key is a normalized product name (`normalizeProductKey`); changing the product name on
-  edit changes the price-memory key (the edit page says so).
-- `organizations.approvalThresholdPaise` is stored and editable but gates nothing yet — Phase 2.
-- Roles are `owner` / `buyer` / `viewer`; viewers can read everything and write nothing.
+- `approvalThresholdPaise` gates final commercial approvals at or above the configured total: a buyer's submission moves the negotiation to `pending_approval`; only an owner can grant final `agreed` approval.
+- Walk-away ceilings (`maxUnitPaise`) block buyer counteroffers before insert and block buyer approvals; supplier asks above walk-away stay in the ledger, and owners can approve them only with an explicit `overrideReason` recorded in `negotiations` and `audit_log`.
+- Scenario acceptance probabilities remain omitted from the simulator until a validated prediction model with sufficient historical outcomes exists (PRD §6.7). Scenarios show sample size and the completed-negotiation date range.
+- Delivery punctuality and defect rates remain `"Not yet measured"` until Phase 3 adds purchase orders, receipts, and inspections.
 
 ## Next
 
-1. Phase 2: negotiation intelligence per `docs/ROADMAP.md` (`specs/002-negotiation/`).
+1. Phase 3: purchase lifecycle and memory per `docs/ROADMAP.md` (`specs/003-purchase-lifecycle/`).

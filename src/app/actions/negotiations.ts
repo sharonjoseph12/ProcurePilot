@@ -1,0 +1,780 @@
+"use server";
+
+import { randomUUID } from "node:crypto";
+import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+import { and, eq, ne, sql } from "drizzle-orm";
+import { actionError, type ActionState } from "@/lib/action-state";
+import { writeAudit } from "@/lib/audit";
+import { computeBenchmark } from "@/lib/benchmark";
+import { getDb } from "@/lib/db";
+import {
+  negotiationRounds,
+  negotiations,
+  organizations,
+  quotes,
+  requirements,
+  suppliers,
+} from "@/lib/db/schema";
+import { computeLandedCost } from "@/lib/money";
+import {
+  buildSupplierNegotiationProfile,
+  deriveStrategy,
+  evaluatePolicy,
+  parseCreditDays,
+} from "@/lib/negotiation";
+import {
+  getBenchmarkObservations,
+  getSupplierMetrics,
+  getSupplierNegotiationHistory,
+} from "@/lib/queries";
+import { requireUser } from "@/lib/session";
+import {
+  closeNegotiationSchema,
+  negotiationRoundSchema,
+  parseForm,
+  reopenNegotiationSchema,
+  startNegotiationSchema,
+  submitAgreementSchema,
+  updateStrategySchema,
+} from "@/lib/validation";
+
+function revalidateNegotiationPaths(
+  requirementId: string,
+  supplierId: string,
+  negotiationId?: string,
+) {
+  revalidatePath("/app");
+  revalidatePath("/app/negotiations");
+  if (negotiationId) revalidatePath(`/app/negotiations/${negotiationId}`);
+  revalidatePath("/app/requirements");
+  revalidatePath(`/app/requirements/${requirementId}`);
+  revalidatePath(`/app/suppliers/${supplierId}`);
+}
+
+export async function startNegotiation(
+  _previous: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const user = await requireUser();
+  if (user.role === "viewer") return actionError("Viewers cannot start negotiations.");
+
+  const parsed = parseForm(startNegotiationSchema, formData);
+  if (!parsed.ok) return parsed;
+
+  const db = getDb();
+  const quote = db
+    .select()
+    .from(quotes)
+    .where(and(eq(quotes.orgId, user.orgId), eq(quotes.id, parsed.data.quoteId)))
+    .get();
+  if (!quote) return actionError("Quote not found.");
+
+  const existing = db
+    .select()
+    .from(negotiations)
+    .where(and(eq(negotiations.orgId, user.orgId), eq(negotiations.quoteId, quote.id)))
+    .get();
+  if (existing) {
+    redirect(`/app/negotiations/${existing.id}`);
+  }
+
+  const requirement = db
+    .select()
+    .from(requirements)
+    .where(
+      and(eq(requirements.orgId, user.orgId), eq(requirements.id, quote.requirementId)),
+    )
+    .get();
+  if (!requirement) return actionError("Requirement not found.");
+  if (
+    requirement.status === "approved" ||
+    requirement.status === "closed" ||
+    requirement.status === "cancelled"
+  ) {
+    return actionError(
+      `Cannot start negotiation on a ${requirement.status} requirement.`,
+    );
+  }
+
+  const supplier = db
+    .select({ id: suppliers.id })
+    .from(suppliers)
+    .where(and(eq(suppliers.orgId, user.orgId), eq(suppliers.id, quote.supplierId)))
+    .get();
+  if (!supplier) return actionError("Supplier not found.");
+
+  const { pastRecords } = getSupplierNegotiationHistory(user.orgId, quote.supplierId);
+  const metrics = getSupplierMetrics(user.orgId, quote.supplierId);
+  const profile = buildSupplierNegotiationProfile(pastRecords, metrics.quoteCount);
+  const benchmark = computeBenchmark(
+    getBenchmarkObservations(user.orgId, requirement.productKey),
+  );
+  const creditDays = parseCreditDays(quote.paymentTerms);
+  const strategy = deriveStrategy({
+    quote: {
+      unitPricePaise: quote.unitPricePaise,
+      gstRateBp: quote.gstRateBp,
+      gstIncluded: quote.gstIncluded,
+      transportPaise: quote.transportPaise,
+      packagingPaise: quote.packagingPaise,
+      otherPaise: quote.otherPaise,
+      landedTotalPaise: quote.landedTotalPaise,
+      landedUnitPaise: quote.landedUnitPaise,
+      deliveryDays: quote.deliveryDays,
+      paymentTerms: quote.paymentTerms,
+      creditDays,
+      moq: quote.moq,
+    },
+    quantity: requirement.quantity,
+    unit: requirement.unit,
+    requirementTargetUnitPaise: requirement.targetUnitPaise,
+    requirementMaxUnitPaise: requirement.maxUnitPaise,
+    benchmark,
+    profile,
+  });
+
+  const targetUnitPaise = parsed.data.targetUnitPrice ?? strategy.targetUnitPaise;
+  const maxUnitPaise = parsed.data.maxUnitPrice ?? strategy.maxUnitPaise;
+  const openingUnitPaise = parsed.data.openingUnitPrice ?? strategy.openingUnitPaise;
+
+  if (maxUnitPaise !== null && targetUnitPaise > maxUnitPaise) {
+    return actionError("Target unit price cannot exceed the walk-away limit.");
+  }
+
+  const id = randomUUID();
+  const now = new Date().toISOString();
+
+  db.transaction((tx) => {
+    tx.insert(negotiations)
+      .values({
+        id,
+        orgId: user.orgId,
+        requirementId: requirement.id,
+        quoteId: quote.id,
+        supplierId: quote.supplierId,
+        status: "active",
+        targetUnitPaise,
+        maxUnitPaise,
+        openingUnitPaise,
+        currentActor: "supplier",
+        currentUnitPricePaise: quote.unitPricePaise,
+        currentGstRateBp: quote.gstRateBp,
+        currentGstIncluded: quote.gstIncluded,
+        currentTransportPaise: quote.transportPaise,
+        currentPackagingPaise: quote.packagingPaise,
+        currentOtherPaise: quote.otherPaise,
+        currentGstPaise: quote.gstPaise,
+        currentLandedTotalPaise: quote.landedTotalPaise,
+        currentLandedUnitPaise: quote.landedUnitPaise,
+        currentDeliveryDays: quote.deliveryDays,
+        currentPaymentTerms: quote.paymentTerms,
+        currentCreditDays: creditDays,
+        currentMoq: quote.moq,
+        roundCount: 0,
+        createdBy: user.id,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .run();
+
+    if (requirement.status === "sourcing" || requirement.status === "quoted") {
+      tx.update(requirements)
+        .set({ status: "negotiating", updatedAt: now })
+        .where(eq(requirements.id, requirement.id))
+        .run();
+    }
+
+    writeAudit(tx, {
+      orgId: user.orgId,
+      userId: user.id,
+      action: "negotiation.start",
+      entityType: "negotiation",
+      entityId: id,
+      detail: {
+        requirementId: requirement.id,
+        quoteId: quote.id,
+        supplierId: quote.supplierId,
+        targetUnitPaise,
+        maxUnitPaise,
+        openingUnitPaise,
+      },
+    });
+  });
+
+  revalidateNegotiationPaths(requirement.id, quote.supplierId, id);
+  redirect(`/app/negotiations/${id}`);
+}
+
+export async function updateNegotiationStrategy(
+  _previous: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const user = await requireUser();
+  if (user.role === "viewer") return actionError("Viewers cannot edit strategy bounds.");
+
+  const parsed = parseForm(updateStrategySchema, formData);
+  if (!parsed.ok) return parsed;
+
+  const { negotiationId, targetUnitPrice, maxUnitPrice, openingUnitPrice } = parsed.data;
+  if (maxUnitPrice !== null && targetUnitPrice > maxUnitPrice) {
+    return actionError("Target price cannot exceed the walk-away limit.", {
+      targetUnitPrice: "Keep target at or below walk-away limit.",
+    });
+  }
+
+  const db = getDb();
+  const negotiation = db
+    .select()
+    .from(negotiations)
+    .where(and(eq(negotiations.orgId, user.orgId), eq(negotiations.id, negotiationId)))
+    .get();
+  if (!negotiation) return actionError("Negotiation not found.");
+  if (negotiation.status === "agreed") {
+    return actionError("Agreed negotiations are locked.");
+  }
+
+  const now = new Date().toISOString();
+  db.transaction((tx) => {
+    tx.update(negotiations)
+      .set({
+        targetUnitPaise: targetUnitPrice,
+        maxUnitPaise: maxUnitPrice,
+        openingUnitPaise: openingUnitPrice,
+        updatedAt: now,
+      })
+      .where(and(eq(negotiations.orgId, user.orgId), eq(negotiations.id, negotiationId)))
+      .run();
+
+    writeAudit(tx, {
+      orgId: user.orgId,
+      userId: user.id,
+      action: "negotiation.strategy",
+      entityType: "negotiation",
+      entityId: negotiationId,
+      detail: {
+        targetUnitPaise: targetUnitPrice,
+        maxUnitPaise: maxUnitPrice,
+        openingUnitPaise: openingUnitPrice,
+      },
+    });
+  });
+
+  revalidateNegotiationPaths(negotiation.requirementId, negotiation.supplierId, negotiationId);
+  redirect(`/app/negotiations/${negotiationId}`);
+}
+
+export async function recordNegotiationRound(
+  _previous: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const user = await requireUser();
+  if (user.role === "viewer") return actionError("Viewers cannot record negotiation rounds.");
+
+  const parsed = parseForm(negotiationRoundSchema, formData);
+  if (!parsed.ok) return parsed;
+
+  const data = parsed.data;
+  const db = getDb();
+  const negotiation = db
+    .select()
+    .from(negotiations)
+    .where(and(eq(negotiations.orgId, user.orgId), eq(negotiations.id, data.negotiationId)))
+    .get();
+  if (!negotiation) return actionError("Negotiation not found.");
+  if (negotiation.status !== "active") {
+    return actionError("Rounds can only be recorded on an active negotiation.");
+  }
+
+  const requirement = db
+    .select()
+    .from(requirements)
+    .where(
+      and(
+        eq(requirements.orgId, user.orgId),
+        eq(requirements.id, negotiation.requirementId),
+      ),
+    )
+    .get();
+  if (!requirement) return actionError("Requirement not found.");
+  if (
+    requirement.status === "approved" ||
+    requirement.status === "closed" ||
+    requirement.status === "cancelled"
+  ) {
+    return actionError(`Requirement is ${requirement.status}; no new rounds allowed.`);
+  }
+
+  const landed = computeLandedCost({
+    unitPricePaise: data.unitPrice,
+    quantity: requirement.quantity,
+    gstRateBp: negotiation.currentGstRateBp,
+    gstIncluded: negotiation.currentGstIncluded,
+    transportPaise: data.transport,
+    packagingPaise: data.packaging,
+    otherPaise: data.other,
+  });
+
+  if (
+    data.actor === "buyer" &&
+    data.kind === "counteroffer" &&
+    negotiation.maxUnitPaise !== null &&
+    landed.landedUnitPaise > negotiation.maxUnitPaise
+  ) {
+    return actionError(
+      "Buyer counteroffer exceeds your walk-away landed unit limit. Lower the offer or adjust the walk-away bound.",
+      { unitPrice: "Exceeds walk-away limit." },
+    );
+  }
+
+  const roundId = randomUUID();
+  const now = new Date().toISOString();
+  const nextRound = negotiation.roundCount + 1;
+  const resolvedCreditDays = data.creditDays ?? parseCreditDays(data.paymentTerms);
+
+  db.transaction((tx) => {
+    tx.insert(negotiationRounds)
+      .values({
+        id: roundId,
+        orgId: user.orgId,
+        negotiationId: negotiation.id,
+        roundNumber: nextRound,
+        actor: data.actor,
+        kind: data.kind,
+        unitPricePaise: data.unitPrice,
+        gstRateBp: negotiation.currentGstRateBp,
+        gstIncluded: negotiation.currentGstIncluded,
+        transportPaise: data.transport,
+        packagingPaise: data.packaging,
+        otherPaise: data.other,
+        gstPaise: landed.gstPaise,
+        landedTotalPaise: landed.landedTotalPaise,
+        landedUnitPaise: landed.landedUnitPaise,
+        deliveryDays: data.deliveryDays,
+        paymentTerms: data.paymentTerms,
+        creditDays: resolvedCreditDays,
+        moq: data.moq,
+        qualityTerms: data.qualityTerms,
+        message: data.message,
+        rationale: data.rationale,
+        createdBy: user.id,
+        createdAt: now,
+      })
+      .run();
+
+    tx.update(negotiations)
+      .set({
+        currentActor: data.actor,
+        currentUnitPricePaise: data.unitPrice,
+        currentTransportPaise: data.transport,
+        currentPackagingPaise: data.packaging,
+        currentOtherPaise: data.other,
+        currentGstPaise: landed.gstPaise,
+        currentLandedTotalPaise: landed.landedTotalPaise,
+        currentLandedUnitPaise: landed.landedUnitPaise,
+        currentDeliveryDays: data.deliveryDays,
+        currentPaymentTerms: data.paymentTerms,
+        currentCreditDays: resolvedCreditDays,
+        currentMoq: data.moq,
+        roundCount: nextRound,
+        updatedAt: now,
+      })
+      .where(eq(negotiations.id, negotiation.id))
+      .run();
+
+    writeAudit(tx, {
+      orgId: user.orgId,
+      userId: user.id,
+      action: "negotiation.round",
+      entityType: "negotiation",
+      entityId: negotiation.id,
+      detail: {
+        roundNumber: nextRound,
+        actor: data.actor,
+        kind: data.kind,
+        landedTotalPaise: landed.landedTotalPaise,
+        landedUnitPaise: landed.landedUnitPaise,
+      },
+    });
+  });
+
+  revalidateNegotiationPaths(negotiation.requirementId, negotiation.supplierId, negotiation.id);
+  redirect(`/app/negotiations/${negotiation.id}`);
+}
+
+export async function submitAgreement(
+  _previous: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const user = await requireUser();
+  if (user.role === "viewer") return actionError("Viewers cannot approve agreements.");
+
+  const parsed = parseForm(submitAgreementSchema, formData);
+  if (!parsed.ok) return parsed;
+
+  const { negotiationId, quoteId, overrideReason, outcomeNote } = parsed.data;
+  if (!negotiationId && !quoteId) {
+    return actionError("Select a negotiation or quote to approve.");
+  }
+
+  const db = getDb();
+  const org = db
+    .select()
+    .from(organizations)
+    .where(eq(organizations.id, user.orgId))
+    .get();
+  if (!org) return actionError("Organization not found.");
+
+  const negotiation = negotiationId
+    ? db
+        .select()
+        .from(negotiations)
+        .where(and(eq(negotiations.orgId, user.orgId), eq(negotiations.id, negotiationId)))
+        .get()
+    : db
+        .select()
+        .from(negotiations)
+        .where(and(eq(negotiations.orgId, user.orgId), eq(negotiations.quoteId, quoteId)))
+        .get();
+
+  const targetQuote = negotiation
+    ? db
+        .select()
+        .from(quotes)
+        .where(and(eq(quotes.orgId, user.orgId), eq(quotes.id, negotiation.quoteId)))
+        .get()
+    : db
+        .select()
+        .from(quotes)
+        .where(and(eq(quotes.orgId, user.orgId), eq(quotes.id, quoteId)))
+        .get();
+
+  if (!targetQuote) return actionError("Quote not found.");
+
+  const requirement = db
+    .select()
+    .from(requirements)
+    .where(
+      and(
+        eq(requirements.orgId, user.orgId),
+        eq(requirements.id, targetQuote.requirementId),
+      ),
+    )
+    .get();
+  if (!requirement) return actionError("Requirement not found.");
+  if (
+    requirement.status === "approved" ||
+    requirement.status === "closed" ||
+    requirement.status === "cancelled"
+  ) {
+    return actionError(`Requirement is already ${requirement.status}.`);
+  }
+
+  if (negotiation && negotiation.status === "agreed") {
+    return actionError("This negotiation is already approved.");
+  }
+  if (
+    negotiation &&
+    negotiation.status !== "active" &&
+    negotiation.status !== "pending_approval"
+  ) {
+    return actionError("Reopen the negotiation before approving it.");
+  }
+
+  const conflicting = db
+    .select({ id: negotiations.id })
+    .from(negotiations)
+    .where(
+      and(
+        eq(negotiations.orgId, user.orgId),
+        eq(negotiations.requirementId, requirement.id),
+        sql`${negotiations.status} in ('agreed','pending_approval')`,
+        negotiation ? ne(negotiations.id, negotiation.id) : undefined,
+      ),
+    )
+    .get();
+  if (conflicting) {
+    return actionError(
+      "Another supplier offer for this requirement is already approved or awaiting owner approval.",
+    );
+  }
+
+  const effectiveTotal = negotiation
+    ? negotiation.currentLandedTotalPaise
+    : targetQuote.landedTotalPaise;
+  const effectiveUnit = negotiation
+    ? negotiation.currentLandedUnitPaise
+    : targetQuote.landedUnitPaise;
+  const effectiveMaxUnit = negotiation ? negotiation.maxUnitPaise : requirement.maxUnitPaise;
+
+  const decision = evaluatePolicy({
+    landedTotalPaise: effectiveTotal,
+    landedUnitPaise: effectiveUnit,
+    maxUnitPaise: effectiveMaxUnit,
+    approvalThresholdPaise: org.approvalThresholdPaise,
+    role: user.role,
+    overrideReason,
+  });
+
+  if (!decision.allowed) {
+    return actionError(decision.reason);
+  }
+
+  const now = new Date().toISOString();
+  const nextStatus = decision.decision === "pending_approval" ? "pending_approval" : "agreed";
+  let resolvedNegotiationId = negotiation?.id ?? "";
+
+  db.transaction((tx) => {
+    if (!negotiation) {
+      resolvedNegotiationId = randomUUID();
+      const { pastRecords } = getSupplierNegotiationHistory(
+        user.orgId,
+        targetQuote.supplierId,
+      );
+      const metrics = getSupplierMetrics(user.orgId, targetQuote.supplierId);
+      const profile = buildSupplierNegotiationProfile(pastRecords, metrics.quoteCount);
+      const benchmark = computeBenchmark(
+        getBenchmarkObservations(user.orgId, requirement.productKey),
+      );
+      const creditDays = parseCreditDays(targetQuote.paymentTerms);
+      const strategy = deriveStrategy({
+        quote: {
+          unitPricePaise: targetQuote.unitPricePaise,
+          gstRateBp: targetQuote.gstRateBp,
+          gstIncluded: targetQuote.gstIncluded,
+          transportPaise: targetQuote.transportPaise,
+          packagingPaise: targetQuote.packagingPaise,
+          otherPaise: targetQuote.otherPaise,
+          landedTotalPaise: targetQuote.landedTotalPaise,
+          landedUnitPaise: targetQuote.landedUnitPaise,
+          deliveryDays: targetQuote.deliveryDays,
+          paymentTerms: targetQuote.paymentTerms,
+          creditDays,
+          moq: targetQuote.moq,
+        },
+        quantity: requirement.quantity,
+        unit: requirement.unit,
+        requirementTargetUnitPaise: requirement.targetUnitPaise,
+        requirementMaxUnitPaise: requirement.maxUnitPaise,
+        benchmark,
+        profile,
+      });
+
+      tx.insert(negotiations)
+        .values({
+          id: resolvedNegotiationId,
+          orgId: user.orgId,
+          requirementId: requirement.id,
+          quoteId: targetQuote.id,
+          supplierId: targetQuote.supplierId,
+          status: nextStatus,
+          targetUnitPaise: strategy.targetUnitPaise,
+          maxUnitPaise: strategy.maxUnitPaise,
+          openingUnitPaise: strategy.openingUnitPaise,
+          currentActor: "supplier",
+          currentUnitPricePaise: targetQuote.unitPricePaise,
+          currentGstRateBp: targetQuote.gstRateBp,
+          currentGstIncluded: targetQuote.gstIncluded,
+          currentTransportPaise: targetQuote.transportPaise,
+          currentPackagingPaise: targetQuote.packagingPaise,
+          currentOtherPaise: targetQuote.otherPaise,
+          currentGstPaise: targetQuote.gstPaise,
+          currentLandedTotalPaise: targetQuote.landedTotalPaise,
+          currentLandedUnitPaise: targetQuote.landedUnitPaise,
+          currentDeliveryDays: targetQuote.deliveryDays,
+          currentPaymentTerms: targetQuote.paymentTerms,
+          currentCreditDays: creditDays,
+          currentMoq: targetQuote.moq,
+          roundCount: 0,
+          submittedBy: user.id,
+          submittedAt: now,
+          approvedBy: nextStatus === "agreed" ? user.id : null,
+          approvedAt: nextStatus === "agreed" ? now : null,
+          overrideReason,
+          outcomeNote,
+          createdBy: user.id,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .run();
+    } else {
+      tx.update(negotiations)
+        .set({
+          status: nextStatus,
+          submittedBy: negotiation.submittedBy ?? user.id,
+          submittedAt: negotiation.submittedAt ?? now,
+          approvedBy: nextStatus === "agreed" ? user.id : null,
+          approvedAt: nextStatus === "agreed" ? now : null,
+          overrideReason: overrideReason || negotiation.overrideReason,
+          outcomeNote: outcomeNote || negotiation.outcomeNote,
+          updatedAt: now,
+        })
+        .where(eq(negotiations.id, negotiation.id))
+        .run();
+    }
+
+    if (nextStatus === "agreed") {
+      tx.update(requirements)
+        .set({ status: "approved", updatedAt: now })
+        .where(eq(requirements.id, requirement.id))
+        .run();
+    }
+
+    writeAudit(tx, {
+      orgId: user.orgId,
+      userId: user.id,
+      action:
+        nextStatus === "agreed" ? "negotiation.approve" : "negotiation.submit_approval",
+      entityType: "negotiation",
+      entityId: resolvedNegotiationId,
+      detail: {
+        requirementId: requirement.id,
+        supplierId: targetQuote.supplierId,
+        landedTotalPaise: effectiveTotal,
+        landedUnitPaise: effectiveUnit,
+        approvalThresholdPaise: org.approvalThresholdPaise,
+        overrideReason,
+        policyReason: decision.reason,
+      },
+    });
+  });
+
+  revalidateNegotiationPaths(
+    requirement.id,
+    targetQuote.supplierId,
+    resolvedNegotiationId,
+  );
+  redirect(`/app/negotiations/${resolvedNegotiationId}`);
+}
+
+export async function returnNegotiationToActive(
+  _previous: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const user = await requireUser();
+  if (user.role === "viewer") return actionError("Viewers cannot reopen negotiations.");
+
+  const parsed = parseForm(reopenNegotiationSchema, formData);
+  if (!parsed.ok) return parsed;
+
+  const db = getDb();
+  const negotiation = db
+    .select()
+    .from(negotiations)
+    .where(
+      and(
+        eq(negotiations.orgId, user.orgId),
+        eq(negotiations.id, parsed.data.negotiationId),
+      ),
+    )
+    .get();
+  if (!negotiation) return actionError("Negotiation not found.");
+  if (negotiation.status === "agreed") {
+    return actionError("Agreed negotiations cannot be reopened.");
+  }
+
+  const requirement = db
+    .select()
+    .from(requirements)
+    .where(
+      and(
+        eq(requirements.orgId, user.orgId),
+        eq(requirements.id, negotiation.requirementId),
+      ),
+    )
+    .get();
+  if (!requirement) return actionError("Requirement not found.");
+  if (
+    requirement.status === "approved" ||
+    requirement.status === "closed" ||
+    requirement.status === "cancelled"
+  ) {
+    return actionError(`Cannot reopen on a ${requirement.status} requirement.`);
+  }
+
+  const now = new Date().toISOString();
+  db.transaction((tx) => {
+    tx.update(negotiations)
+      .set({
+        status: "active",
+        submittedBy: null,
+        submittedAt: null,
+        approvedBy: null,
+        approvedAt: null,
+        outcomeNote: parsed.data.outcomeNote || negotiation.outcomeNote,
+        updatedAt: now,
+      })
+      .where(eq(negotiations.id, negotiation.id))
+      .run();
+
+    writeAudit(tx, {
+      orgId: user.orgId,
+      userId: user.id,
+      action: "negotiation.reopen",
+      entityType: "negotiation",
+      entityId: negotiation.id,
+      detail: { from: negotiation.status, note: parsed.data.outcomeNote },
+    });
+  });
+
+  revalidateNegotiationPaths(negotiation.requirementId, negotiation.supplierId, negotiation.id);
+  redirect(`/app/negotiations/${negotiation.id}`);
+}
+
+export async function closeNegotiation(
+  _previous: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const user = await requireUser();
+  if (user.role === "viewer") return actionError("Viewers cannot close negotiations.");
+
+  const parsed = parseForm(closeNegotiationSchema, formData);
+  if (!parsed.ok) return parsed;
+
+  const db = getDb();
+  const negotiation = db
+    .select()
+    .from(negotiations)
+    .where(
+      and(
+        eq(negotiations.orgId, user.orgId),
+        eq(negotiations.id, parsed.data.negotiationId),
+      ),
+    )
+    .get();
+  if (!negotiation) return actionError("Negotiation not found.");
+  if (negotiation.status === "agreed") {
+    return actionError("Agreed negotiations cannot be closed as walked away or rejected.");
+  }
+  if (
+    negotiation.status === "pending_approval" &&
+    parsed.data.status === "rejected" &&
+    user.role !== "owner"
+  ) {
+    return actionError("Only an owner can reject a pending approval.");
+  }
+
+  const now = new Date().toISOString();
+  db.transaction((tx) => {
+    tx.update(negotiations)
+      .set({
+        status: parsed.data.status,
+        outcomeNote: parsed.data.outcomeNote || negotiation.outcomeNote,
+        updatedAt: now,
+      })
+      .where(eq(negotiations.id, negotiation.id))
+      .run();
+
+    writeAudit(tx, {
+      orgId: user.orgId,
+      userId: user.id,
+      action: "negotiation.close",
+      entityType: "negotiation",
+      entityId: negotiation.id,
+      detail: { status: parsed.data.status, note: parsed.data.outcomeNote },
+    });
+  });
+
+  revalidateNegotiationPaths(negotiation.requirementId, negotiation.supplierId, negotiation.id);
+  redirect(`/app/negotiations/${negotiation.id}`);
+}

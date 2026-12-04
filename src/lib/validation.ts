@@ -176,6 +176,79 @@ export const organizationSchema = z.object({
   approvalThreshold: optionalMoney("approval threshold"),
 });
 
+export const startNegotiationSchema = z.object({
+  quoteId: z.string().min(1),
+  targetUnitPrice: optionalMoney("target price"),
+  maxUnitPrice: optionalMoney("walk-away price"),
+  openingUnitPrice: optionalMoney("opening offer"),
+});
+
+export const updateStrategySchema = z.object({
+  negotiationId: z.string().min(1),
+  targetUnitPrice: requiredMoney("target unit price"),
+  maxUnitPrice: optionalMoney("walk-away unit price"),
+  openingUnitPrice: requiredMoney("opening unit price"),
+});
+
+const nonNegativeMoney = (label: string) =>
+  z
+    .string()
+    .trim()
+    .max(40)
+    .default("")
+    .refine(
+      (value) => value === "" || parseRupeesToPaise(value) !== null,
+      `Enter a valid ${label}`,
+    )
+    .transform((value) => (value === "" ? 0 : (parseRupeesToPaise(value) as number)));
+
+const optionalNonNegativeInteger = (label: string) =>
+  z
+    .string()
+    .trim()
+    .max(20)
+    .default("")
+    .refine(
+      (value) => value === "" || (/^\d[\d,]*$/.test(value) && Number(value.replace(/,/g, "")) >= 0),
+      `Enter a valid ${label}`,
+    )
+    .transform((value) => (value === "" ? null : Number(value.replace(/,/g, ""))));
+
+export const negotiationRoundSchema = z.object({
+  negotiationId: z.string().min(1),
+  actor: z.enum(["buyer", "supplier"]),
+  kind: z.enum(["counteroffer", "supplier_offer", "note"]),
+  unitPrice: requiredMoney("unit price"),
+  transport: nonNegativeMoney("freight amount"),
+  packaging: nonNegativeMoney("packaging amount"),
+  other: nonNegativeMoney("other charge"),
+  deliveryDays: optionalInteger("delivery days"),
+  paymentTerms: optionalText(160),
+  creditDays: optionalNonNegativeInteger("credit days"),
+  moq: optionalInteger("MOQ"),
+  qualityTerms: optionalText(300),
+  message: optionalText(4000),
+  rationale: optionalText(500),
+});
+
+export const submitAgreementSchema = z.object({
+  negotiationId: z.string().optional().default(""),
+  quoteId: z.string().optional().default(""),
+  overrideReason: optionalText(500),
+  outcomeNote: optionalText(500),
+});
+
+export const closeNegotiationSchema = z.object({
+  negotiationId: z.string().min(1),
+  status: z.enum(["walked_away", "rejected"]),
+  outcomeNote: optionalText(500),
+});
+
+export const reopenNegotiationSchema = z.object({
+  negotiationId: z.string().min(1),
+  outcomeNote: optionalText(500),
+});
+
 export const changePasswordSchema = z
   .object({
     currentPassword: z.string().min(1, "Enter your current password").max(200),

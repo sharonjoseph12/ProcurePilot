@@ -1,9 +1,9 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
-import type { RequirementStatus, Verification } from "@/lib/db/schema";
+import type { NegotiationStatus, RequirementStatus, Verification } from "@/lib/db/schema";
 import type { BenchmarkPosition } from "@/lib/benchmark";
 import { formatINR } from "@/lib/format";
-import { REQUIREMENT_STATUS_LABELS } from "@/lib/status";
+import { NEGOTIATION_STATUS_LABELS, REQUIREMENT_STATUS_LABELS } from "@/lib/status";
 
 export function Logo({ href = "/" }: { href?: string }) {
   return (
@@ -102,6 +102,16 @@ export function StatusBadge({ status }: { status: RequirementStatus }) {
         ? "outline"
         : "muted";
   return <Badge tone={tone}>{REQUIREMENT_STATUS_LABELS[status]}</Badge>;
+}
+
+export function NegotiationStatusBadge({ status }: { status: NegotiationStatus }) {
+  const tone =
+    status === "agreed"
+      ? "solid"
+      : status === "walked_away" || status === "rejected"
+        ? "outline"
+        : "muted";
+  return <Badge tone={tone}>{NEGOTIATION_STATUS_LABELS[status]}</Badge>;
 }
 
 export function VerificationBadge({ verification }: { verification: Verification }) {
