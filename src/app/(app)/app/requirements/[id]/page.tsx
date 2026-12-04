@@ -195,7 +195,7 @@ export default async function RequirementPage({
               <Fact label="Maximum">{formatINR(benchmark.max)}</Fact>
               <Fact label="Observed">
                 {benchmark.firstDate
-                  ? benchmark.firstDate.slice(0, 10) === benchmark.lastDate?.slice(0, 10)
+                  ? formatDate(benchmark.firstDate) === formatDate(benchmark.lastDate)
                     ? formatDate(benchmark.firstDate)
                     : `${formatDate(benchmark.firstDate)} – ${formatDate(benchmark.lastDate)}`
                   : "—"}

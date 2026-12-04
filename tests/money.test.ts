@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { formatDate, formatINR } from "@/lib/format";
 import {
   computeLandedCost,
   normalizeProductKey,
@@ -131,5 +132,17 @@ describe("computeLandedCost", () => {
     };
     expect(() => computeLandedCost({ ...base, quantity: 0 })).toThrow();
     expect(() => computeLandedCost({ ...base, gstRateBp: 2801 })).toThrow();
+  });
+});
+
+describe("format helpers", () => {
+  it("formats whole rupees without decimals and fractional paise with two decimals", () => {
+    expect(formatINR(28_000)).toBe("₹280");
+    expect(formatINR(29_430)).toBe("₹294.30");
+  });
+
+  it("formats date-only strings and UTC timestamps in Asia/Kolkata", () => {
+    expect(formatDate("2026-12-20")).toBe("20 Dec 2026");
+    expect(formatDate("2026-12-04T19:12:00.000Z")).toBe("5 Dec 2026");
   });
 });

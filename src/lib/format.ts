@@ -1,8 +1,15 @@
-const INR = new Intl.NumberFormat("en-IN", {
+const INR_WHOLE = new Intl.NumberFormat("en-IN", {
+  style: "currency",
+  currency: "INR",
+  maximumFractionDigits: 0,
+  minimumFractionDigits: 0,
+});
+
+const INR_PAISE = new Intl.NumberFormat("en-IN", {
   style: "currency",
   currency: "INR",
   maximumFractionDigits: 2,
-  minimumFractionDigits: 0,
+  minimumFractionDigits: 2,
 });
 
 const INR_COMPACT = new Intl.NumberFormat("en-IN", {
@@ -29,17 +36,20 @@ const DATE_TIME = new Intl.DateTimeFormat("en-IN", {
 });
 
 export function formatINR(paise: number): string {
-  return INR.format(paise / 100);
+  return (paise % 100 === 0 ? INR_WHOLE : INR_PAISE).format(paise / 100);
 }
 
 export function formatINRCompact(paise: number): string {
   return INR_COMPACT.format(paise / 100);
 }
 
-/** Formats a `YYYY-MM-DD` date without timezone drift. */
+/** Formats a `YYYY-MM-DD` date or full ISO timestamp in Asia/Kolkata without drift. */
 export function formatDate(isoDate: string | null | undefined): string {
   if (!isoDate) return "—";
-  const date = new Date(`${isoDate.slice(0, 10)}T12:00:00+05:30`);
+  const trimmed = isoDate.trim();
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(trimmed)
+    ? new Date(`${trimmed}T12:00:00+05:30`)
+    : new Date(trimmed);
   return Number.isNaN(date.getTime()) ? "—" : DATE.format(date);
 }
 

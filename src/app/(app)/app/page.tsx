@@ -63,7 +63,10 @@ export default async function DashboardPage() {
       </section>
 
       {data.suppliers === 0 || data.recent.length === 0 ? (
-        <section className="grid-2" aria-label="Start here">
+        <section
+          className={data.suppliers === 0 && data.recent.length === 0 ? "grid-2" : undefined}
+          aria-label="Start here"
+        >
           {data.suppliers === 0 ? (
             <div className="card">
               <p className="eyebrow">Step one</p>
@@ -121,7 +124,7 @@ export default async function DashboardPage() {
             />
           ) : (
             <div className="table-wrap">
-              <table className="table">
+              <table className="table table-compact">
                 <thead>
                   <tr>
                     <th>Requirement</th>

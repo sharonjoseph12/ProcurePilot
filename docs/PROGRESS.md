@@ -1,18 +1,19 @@
 # Progress
 
-Last updated: 2026-11-22
+Last updated: 2026-12-05
 
 ## Where we are
 
-**Phase 1 — Procurement core: complete.** All of `specs/001-procurement-core/tasks.md` (T001–T037)
-is implemented, tested, and building. Phase 2 (negotiation) has not started.
+**Phase 1 — Procurement core: complete + visual pass verified.** All of `specs/001-procurement-core/tasks.md` (T001–T037)
+and a headless Firefox visual pass across desktop (`1280x900`) and mobile (`375x812`) are complete.
+Next: Phase 2 (negotiation intelligence).
 
-## Checks (last run 2026-11-22)
+## Checks (last run 2026-12-05)
 
 | Command | Result |
 | --- | --- |
 | `pnpm typecheck` | clean |
-| `pnpm test` | 7 files, 46 tests passing |
+| `pnpm test` | 7 files, 48 tests passing |
 | `pnpm lint` | clean (0 errors, 0 warnings) |
 | `pnpm build` | success, 15 routes |
 
@@ -86,7 +87,4 @@ Spec Kit
 
 ## Next
 
-1. `git init` and commit Phase 1 (no repository exists yet).
-2. Visual pass in a real browser (`pnpm dev`) — the UI has never been eyeballed, only built.
-3. Phase 2: negotiation per `docs/ROADMAP.md`. Start with `specs/002-negotiation/`
-   (`/speckit-specify`), then plan and tasks.
+1. Phase 2: negotiation intelligence per `docs/ROADMAP.md` (`specs/002-negotiation/`).

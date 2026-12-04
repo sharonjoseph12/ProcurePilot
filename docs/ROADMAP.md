@@ -13,7 +13,7 @@ Phases are vertical slices. Each phase ends with working software, passing check
 **Exit:** a new user can register an organization, sign in, and reach an empty dashboard.
 
 ## Phase 1 — Core Procurement Loop
-**Status:** in progress
+**Status:** done
 - Suppliers: directory, contacts, categories, verification state, notes.
 - Requirements: natural-language intake, deterministic extraction, confirmation, editing, status.
 - Outreach: generated supplier messages, channel tracking, response status.

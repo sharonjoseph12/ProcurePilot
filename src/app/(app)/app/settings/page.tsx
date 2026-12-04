@@ -91,7 +91,7 @@ export default async function SettingsPage({
                 <Field
                   label="Approval threshold"
                   htmlFor="approvalThreshold"
-                  hint="Stored now, used to gate purchase orders in Phase 2. It does not block anything yet."
+                  hint="Stored now, used to gate purchase orders in Phase 3. It does not block anything yet."
                   full
                 >
                   <input
