@@ -27,12 +27,25 @@ The workspace now uses an ink rail on desktop and a paper mobile navigation shee
 
 The PRD coverage review is in `specs/010-workspace-polish/coverage.md`. Firefox covered nine workspace routes at 768 px and 360 px, the desktop landing and overview, keyboard opening and dismissal, focus return, reduced motion, viewer routes and sign-out. The final mobile motion review confirmed the background stays aligned when closing. The supplier search-to-draft and follow-up flows also passed in Firefox. The production build passed when invoked directly with the approved Node runtime.
 
+## Audit hardening pass (2026-12-10)
+
+A focused review of the order, integration, and extraction code fixed eight concrete defects:
+
+- The LLM ceiling guard now compares every numeric token in paise instead of formatted strings, so `145.5`, `145.500`, and grouped forms cannot leak the hidden walk-away price.
+- `organizations.whatsapp_phone_id` has a partial unique index (`drizzle/0006`), owner edits reject IDs already connected to another workspace, and the inbound webhook fails closed on ambiguous matches.
+- Reconciliation warnings (`delayed_delivery`, `uninspected_receipts`) no longer open a blocking discrepancy; only `severity: "discrepancy"` flags gate completion.
+- PDF stream inflation is capped at 4 MB, preventing decompression bombs on uploaded documents.
+- The invoice unit-price regex no longer treats `GST Rate: 18%` as an ₹18 line item.
+- Requirement quantity, unit, and product are locked once a negotiation is agreed or a PO exists, and PO creation rejects closed or cancelled requirements.
+- Recording a supplier's revised delivery date no longer overwrites the original promise used for on-time metrics.
+- Retrying an outreach message no longer regresses a `responded` supplier or rewrites the outbound `createdAt`.
+
 ## Checks
 
 | Command | Result |
 | --- | --- |
 | `pnpm typecheck` | clean |
-| `pnpm test` | 14 files, 100 tests passing |
+| `pnpm test` | 14 files, 102 tests passing |
 | `pnpm lint` | clean (0 errors, 0 warnings) |
 | `pnpm build` | passed on 2026-12-10 with 24 app/API routes plus `/_not-found` |
 | `pnpm build --webpack` | passed on 2026-12-06 with the approved Node runtime, 24 app/API routes plus `/_not-found` |
@@ -45,7 +58,7 @@ Built routes: `/`, `/login`, `/register`, `/invite/[token]`, `/api/health`, `/ap
 ## What exists
 
 Foundation & Domain (Phases 1–5 + Audit Hardening)
-- `src/lib/db/schema.ts` & `drizzle/0000`–`0005` — 24 SQLite tables (`organizations`, `users`, `sessions`, `login_attempts`, `invitations`, `rate_limits`, `system_events`, `suppliers`, `requirements`, `quotes`, `outreach`, `outreach_follow_ups`, `negotiations`, `negotiation_rounds`, `purchase_orders`, `deliveries`, `inspections`, `invoices`, `reconciliations`, `document_uploads`, `inbound_messages`, `outbound_messages`, `notifications`, `audit_log`).
+- `src/lib/db/schema.ts` & `drizzle/0000`–`0006` — 24 SQLite tables (`organizations`, `users`, `sessions`, `login_attempts`, `invitations`, `rate_limits`, `system_events`, `suppliers`, `requirements`, `quotes`, `outreach`, `outreach_follow_ups`, `negotiations`, `negotiation_rounds`, `purchase_orders`, `deliveries`, `inspections`, `invoices`, `reconciliations`, `document_uploads`, `inbound_messages`, `outbound_messages`, `notifications`, `audit_log`).
 - `src/lib/db/postgres-schema.ts` & `src/lib/db/pg-export.ts` — complete `drizzle-orm/pg-core` schema parity (`PG_TABLE_ORDER`, `bigint` for integer paise & epoch ms) and topological transactional SQL exporter (`pnpm db:pg-export`).
 - `src/lib/backup.ts`, `src/lib/db/backup.ts`, `src/lib/db/restore.ts` — atomic online SQLite backup (`pnpm db:backup`) and verified restore drill (`pnpm db:restore` checking `PRAGMA integrity_check`, `PRAGMA foreign_key_check`, SHA-256, and row-count parity).
 - `src/lib/session.ts`, `src/lib/auth.ts`, `src/app/actions/team.ts`, `src/app/(auth)/invite/[token]/page.tsx` — hashed single-use team invitations, role controls (`owner`/`buyer`/`viewer`) with last-owner lockout guard, member disabling with immediate session deletion, `changePassword` & `revokeOtherSessions` multi-session invalidation, and workspace SSO metadata readiness.
@@ -53,7 +66,7 @@ Foundation & Domain (Phases 1–5 + Audit Hardening)
 - `src/lib/rate-limit.ts`, `src/lib/observability.ts`, `src/app/api/health/route.ts`, `src/app/error.tsx`, `src/app/(app)/app/error.tsx`, `next.config.ts`, `docs/DEPLOYMENT_RUNBOOK.md` — durable DB rate limiting on webhooks/invites, secret-scrubbed telemetry (`system_events`), `/api/health`, recoverable error boundaries, `8mb` Server Action upload limit, hardened CSP + CORP headers, and deployment operations guide.
 
 Tests
-- `tests/` (14 files, 100 tests) covers domain calculations, parsers, LLM guardrails, DB constraints and tenant isolation, server actions and inbound webhooks, CSV serialization and order export, approval and delay counters, team RBAC, session revocation, rate limiting, health, backup/restore, PostgreSQL export parity, and WAL concurrency.
+- `tests/` (14 files, 102 tests) covers domain calculations, parsers, LLM guardrails, DB constraints and tenant isolation, server actions and inbound webhooks, CSV serialization and order export, approval and delay counters, team RBAC, session revocation, rate limiting, health, backup/restore, PostgreSQL export parity, and WAL concurrency.
 
 ## Next
 

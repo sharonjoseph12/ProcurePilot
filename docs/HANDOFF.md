@@ -46,7 +46,7 @@ PRD §6.2 workspace supplier sourcing is complete. The requirement page calls `g
 
 ## Spec 009 entry points
 
-`recordOutreachFollowUp` in `src/app/actions/outreach.ts` writes manual contact attempts and audit rows. The history query is `getOutreachFollowUpsForRequirement` in `src/lib/queries.ts`, and the requirement page renders the form and history. Apply `drizzle/0005_outreach_follow_ups.sql` with `pnpm db:migrate` before deploying. Local verification covered prior-version migration, retry deduplication, workspace isolation, Firefox, PostgreSQL export and SQLite restore. Public supplier discovery awaits an approved provider.
+`recordOutreachFollowUp` in `src/app/actions/outreach.ts` writes manual contact attempts and audit rows. The history query is `getOutreachFollowUpsForRequirement` in `src/lib/queries.ts`, and the requirement page renders the form and history. Apply `drizzle/0005_outreach_follow_ups.sql` and `drizzle/0006_broad_luke_cage.sql` with `pnpm db:migrate` before deploying. Local verification covered prior-version migration, retry deduplication, workspace isolation, Firefox, PostgreSQL export and SQLite restore. Public supplier discovery awaits an approved provider.
 
 ## Spec 010 entry points
 

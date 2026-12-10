@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 
 export type Role = "owner" | "buyer" | "viewer";
@@ -65,7 +66,11 @@ export const organizations = sqliteTable("organizations", {
   ssoIssuerUrl: text("sso_issuer_url").notNull().default(""),
   ssoEnabled: integer("sso_enabled", { mode: "boolean" }).notNull().default(false),
   createdAt: text("created_at").notNull(),
-});
+}, (table) => [
+  uniqueIndex("organizations_whatsapp_phone_idx")
+    .on(table.whatsappPhoneId)
+    .where(sql`${table.whatsappPhoneId} <> ''`),
+]);
 
 export const users = sqliteTable(
   "users",

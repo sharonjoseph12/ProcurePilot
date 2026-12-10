@@ -3,7 +3,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, ne } from "drizzle-orm";
 import { actionError, IDLE, type ActionState } from "@/lib/action-state";
 import { writeAudit } from "@/lib/audit";
 import { getChannelStatus, sendChannelDispatch } from "@/lib/channels";
@@ -678,7 +678,6 @@ export async function retryOutboundMessage(
         status: dispatch.ok ? "sent" : "failed",
         providerMessageId: dispatch.ok ? dispatch.providerMessageId : row.providerMessageId,
         errorMessage: dispatch.ok ? "" : dispatch.error,
-        createdAt: now,
       })
       .where(and(eq(outboundMessages.orgId, user.orgId), eq(outboundMessages.id, row.id)))
       .run();
@@ -686,7 +685,13 @@ export async function retryOutboundMessage(
     if (dispatch.ok && row.entityType === "outreach") {
       tx.update(outreach)
         .set({ status: "sent", sentAt: now })
-        .where(and(eq(outreach.orgId, user.orgId), eq(outreach.id, row.entityId)))
+        .where(
+          and(
+            eq(outreach.orgId, user.orgId),
+            eq(outreach.id, row.entityId),
+            ne(outreach.status, "responded"),
+          ),
+        )
         .run();
     }
 
@@ -771,6 +776,26 @@ export async function rotateWebhookConfig(
     .get();
   if (!org) return actionError("Organization not found.");
 
+  const whatsappPhoneId = parsed.data.whatsappPhoneId || "";
+  if (whatsappPhoneId) {
+    const conflict = db
+      .select({ id: organizations.id })
+      .from(organizations)
+      .where(
+        and(
+          eq(organizations.whatsappPhoneId, whatsappPhoneId),
+          ne(organizations.id, user.orgId),
+        ),
+      )
+      .get();
+    if (conflict) {
+      return actionError(
+        "This WhatsApp phone number ID is already connected to another workspace.",
+        { whatsappPhoneId: "Already connected to another workspace." },
+      );
+    }
+  }
+
   const nextToken =
     parsed.data.rotateToken || !org.inboundWebhookToken
       ? randomBytes(24).toString("hex")
@@ -780,7 +805,7 @@ export async function rotateWebhookConfig(
     tx.update(organizations)
       .set({
         inboundWebhookToken: nextToken,
-        whatsappPhoneId: parsed.data.whatsappPhoneId || "",
+        whatsappPhoneId,
         inboundEmail: parsed.data.inboundEmail || "",
       })
       .where(eq(organizations.id, user.orgId))

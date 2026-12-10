@@ -298,26 +298,22 @@ export function containsForbiddenCeilingPrice(
   allowedBaselineDraft: string,
 ): boolean {
   if (!forbiddenMaxUnitPaise || forbiddenMaxUnitPaise <= 0) return false;
-  const rupeesFloat = forbiddenMaxUnitPaise / 100;
-  const variants = new Set<string>([
-    rupeesFloat.toFixed(2),
-    Number.isInteger(rupeesFloat) ? String(rupeesFloat) : rupeesFloat.toFixed(2).replace(/\.00$/, ""),
-    rupeesFloat.toLocaleString("en-IN", {
-      minimumFractionDigits: forbiddenMaxUnitPaise % 100 === 0 ? 0 : 2,
-      maximumFractionDigits: 2,
-    }),
-  ]);
 
-  const escapedBase = allowedBaselineDraft;
-  for (const variant of variants) {
-    if (!variant || escapedBase.includes(variant)) continue;
-    const escaped = variant.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const regex = new RegExp(`(^|[^0-9.])${escaped}([^0-9.]|$)`);
-    if (regex.test(message)) {
-      return true;
-    }
-  }
-  return false;
+  const toPaise = (token: string): number | null => {
+    const value = Number(token.replace(/,/g, ""));
+    return Number.isFinite(value) ? Math.round(value * 100) : null;
+  };
+  const tokens = (text: string) => text.match(/[\d,]+(?:\.\d+)?/g) ?? [];
+  const allowed = new Set(
+    tokens(allowedBaselineDraft)
+      .map(toPaise)
+      .filter((value): value is number => value !== null),
+  );
+
+  return tokens(message).some((token) => {
+    const paise = toPaise(token);
+    return paise === forbiddenMaxUnitPaise && !allowed.has(paise);
+  });
 }
 
 export async function draftMessageWithLlm(input: {

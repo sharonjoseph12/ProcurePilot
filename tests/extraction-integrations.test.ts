@@ -90,6 +90,15 @@ describe("document extraction", () => {
     expect(parsed.invoicedUnitPaise).toBe(10000);
     expect(parsed.warnings.some((w) => w.includes("derived"))).toBe(true);
   });
+
+  it("does not treat a GST percentage as a unit price", () => {
+    const parsed = parseInvoiceText(
+      "Invoice No: BILL-20\nInvoice Date: 2026-05-10\nQty: 100 pcs\nGST Rate: 18%\nGrand Total: Rs 11800",
+      undefined,
+      "2026-05-15",
+    );
+    expect(parsed.invoicedUnitPaise).not.toBe(1800);
+  });
 });
 
 describe("llm guardrails", () => {
@@ -98,6 +107,8 @@ describe("llm guardrails", () => {
     const baseline = "Our counteroffer is Rs 130.00 per unit.";
     expect(containsForbiddenCeilingPrice(leaked, 14500, baseline)).toBe(true);
     expect(containsForbiddenCeilingPrice(baseline, 14500, baseline)).toBe(false);
+    expect(containsForbiddenCeilingPrice("We can do Rs 145.5 per unit.", 14550, baseline)).toBe(true);
+    expect(containsForbiddenCeilingPrice("We can do Rs 145.500 per unit.", 14550, baseline)).toBe(true);
   });
 
   it("returns deterministic draft cleanly when no LLM key is configured", async () => {

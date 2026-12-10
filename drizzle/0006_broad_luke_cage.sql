@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX `organizations_whatsapp_phone_idx` ON `organizations` (`whatsapp_phone_id`) WHERE "organizations"."whatsapp_phone_id" <> '';

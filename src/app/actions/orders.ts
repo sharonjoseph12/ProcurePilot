@@ -205,6 +205,9 @@ export async function createPurchaseOrder(
     )
     .get();
   if (!requirement) return actionError("Requirement not found.");
+  if (requirement.status === "cancelled" || requirement.status === "closed") {
+    return actionError("Cannot create a purchase order for a closed or cancelled requirement.");
+  }
 
   const id = randomUUID();
   const now = new Date().toISOString();
@@ -588,7 +591,6 @@ export async function recordDelivery(
       .update(purchaseOrders)
       .set({
         status: nextPoStatus,
-        promisedDeliveryDate: data.revisedDeliveryDate ?? po.promisedDeliveryDate,
         updatedAt: now,
       })
       .where(eq(purchaseOrders.id, po.id))

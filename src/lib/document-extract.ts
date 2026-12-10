@@ -226,11 +226,12 @@ function tryInflatePdfStream(rawBytes: Buffer): string | null {
   if (end > start && rawBytes[end - 1] === 0x0d) end -= 1;
   const slice = rawBytes.subarray(start, end);
 
+  const maxOutputLength = 4 * 1024 * 1024;
   try {
-    return zlib.inflateSync(slice).toString("latin1");
+    return zlib.inflateSync(slice, { maxOutputLength }).toString("latin1");
   } catch {
     try {
-      return zlib.inflateRawSync(slice).toString("latin1");
+      return zlib.inflateRawSync(slice, { maxOutputLength }).toString("latin1");
     } catch {
       return null;
     }
@@ -354,7 +355,7 @@ export function parseInvoiceText(
   }
 
   const unitMatch = cleaned.match(
-    /\b(?:unit\s*(?:price|rate)|rate\s*per\s*[a-z]+|unit\s*cost|rate)\s*[:\-]?\s*(?:₹|rs\.?|inr)?\s*([\d,]+(?:\.\d{1,2})?)/i,
+    /\b(?:unit\s*(?:price|rate)|rate\s*per\s*[a-z]+|unit\s*cost|rate)\s*[:\-]?\s*(?:₹|rs\.?|inr)?\s*([\d,]+(?:\.\d{1,2})?)(?![\d.,]|\s*%)/i,
   );
   let invoicedUnitPaise = unitMatch?.[1] ? parseRupeesToPaise(unitMatch[1]) : null;
 

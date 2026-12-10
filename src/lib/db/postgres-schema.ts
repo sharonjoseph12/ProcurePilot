@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import {
   bigint,
   boolean,
@@ -48,7 +49,11 @@ export const pgOrganizations = pgTable("organizations", {
   ssoIssuerUrl: text("sso_issuer_url").notNull().default(""),
   ssoEnabled: boolean("sso_enabled").notNull().default(false),
   createdAt: text("created_at").notNull(),
-});
+}, (table) => [
+  uniqueIndex("organizations_whatsapp_phone_idx")
+    .on(table.whatsappPhoneId)
+    .where(sql`${table.whatsappPhoneId} <> ''`),
+]);
 
 export const pgUsers = pgTable(
   "users",

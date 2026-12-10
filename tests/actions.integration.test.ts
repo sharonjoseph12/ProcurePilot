@@ -757,6 +757,24 @@ describe("purchase lifecycle, four-way reconciliation, and verified memory", () 
     expect(po.poNumber).toMatch(/^PO-\d{4}-0001$/);
     expect(queries.getSourcingOrderHistory(owner.orgId, req.productKey)).toEqual([]);
 
+    // Requirement quantity/product is locked once an agreement and PO exist
+    const lockedEdit = await run(requirements.updateRequirement, {
+      id: req.id,
+      title: req.title,
+      rawText: req.rawText,
+      productName: req.productName,
+      specs: req.specs,
+      quantity: "9999",
+      unit: req.unit,
+      targetUnitPrice: "400",
+      maxUnitPrice: "",
+      deliveryBy: req.deliveryBy ?? "",
+      deliveryLocation: req.deliveryLocation,
+      qualityNotes: req.qualityNotes,
+    });
+    expect(lockedEdit.result).toMatchObject({ ok: false });
+    expect(db.select().from(schema.requirements).get()?.quantity).toBe(req.quantity);
+
     // Buyer issuing at threshold moves PO to awaiting_approval; owner approves to sent
     db.update(schema.users).set({ role: "buyer" }).run();
     await run(orders.advancePurchaseOrderStatus, { poId: po.id, action: "issue" });
@@ -822,10 +840,12 @@ describe("purchase lifecycle, four-way reconciliation, and verified memory", () 
       receivedQuantity: "1950",
       actualDeliveryDate: "2026-12-17",
       delayReported: "true",
-      revisedDeliveryDate: "",
+      revisedDeliveryDate: "2026-12-24",
       notes: "Short 50 pcs",
     });
     expect(db.select().from(schema.purchaseOrders).get()?.status).toBe("partially_delivered");
+    // The supplier's revision does not overwrite the original promise used for on-time metrics
+    expect(db.select().from(schema.purchaseOrders).get()?.promisedDeliveryDate).toBe("2026-12-15");
     expect(queries.getDashboard(owner.orgId).delayedOrders).toBe(1);
     expect(queries.getDashboard(owner.orgId).supplierPerformance).toEqual([{
       id: supplier.id, name: supplier.name, measured: 1, onTime: 0,

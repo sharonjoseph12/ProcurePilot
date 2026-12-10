@@ -109,6 +109,29 @@ describe("reconcilePurchaseOrder", () => {
     expect(result.status).toBe("resolved");
     expect(result.flags.some((f) => f.code === "delayed_delivery")).toBe(true);
   });
+
+  it("reports warnings without blocking completion when no discrepancy exists", () => {
+    const result = reconcilePurchaseOrder({
+      poQuantity: 100,
+      poTotalPaise: 1_000_000,
+      poStatus: "partially_delivered",
+      promisedDeliveryDate: "2026-12-10",
+      deliveries: [
+        {
+          receivedQuantity: 100,
+          actualDeliveryDate: "2026-12-11",
+          delayReported: false,
+        },
+      ],
+      inspections: [
+        { inspectedQuantity: 100, acceptedQuantity: 100, defectiveQuantity: 0 },
+      ],
+      invoices: [{ invoicedQuantity: 100, invoicedTotalPaise: 1_000_000 }],
+    });
+
+    expect(result.status).toBe("matched");
+    expect(result.flags).toMatchObject([{ code: "delayed_delivery", severity: "warning" }]);
+  });
 });
 
 describe("buildDelaySuggestions and computeVerifiedSupplierMetrics", () => {

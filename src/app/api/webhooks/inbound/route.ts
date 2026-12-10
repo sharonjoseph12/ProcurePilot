@@ -145,15 +145,18 @@ export async function POST(request: NextRequest) {
     if (!phoneId || !appSecret || !verifyWhatsAppSignature(rawBody, signature, appSecret)) {
       return NextResponse.json({ error: "Unauthorized inbound webhook" }, { status: 401 });
     }
-    const matchedOrg = db
+    const matchedOrgs = db
       .select({ id: organizations.id })
       .from(organizations)
       .where(eq(organizations.whatsappPhoneId, phoneId))
-      .get();
-    if (!matchedOrg) {
-      return NextResponse.json({ error: "Unknown WhatsApp phone ID" }, { status: 401 });
+      .all();
+    if (matchedOrgs.length !== 1) {
+      return NextResponse.json(
+        { error: "Unknown or ambiguous WhatsApp phone ID" },
+        { status: 401 },
+      );
     }
-    orgId = matchedOrg.id;
+    orgId = matchedOrgs[0]!.id;
   }
 
   const ownerActor = db

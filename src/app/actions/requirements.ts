@@ -6,7 +6,7 @@ import { revalidatePath } from "next/cache";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/lib/db";
-import { requirements } from "@/lib/db/schema";
+import { negotiations, purchaseOrders, requirements } from "@/lib/db/schema";
 import { normalizeProductKey } from "@/lib/money";
 import { requireUser } from "@/lib/session";
 import {
@@ -90,6 +90,39 @@ export async function updateRequirement(
     .where(and(eq(requirements.orgId, user.orgId), eq(requirements.id, id)))
     .get();
   if (!existing) return actionError("Requirement not found.");
+
+  const quantityChanged =
+    data.quantity !== existing.quantity ||
+    data.unit !== existing.unit ||
+    normalizeProductKey(data.productName) !== existing.productKey;
+  if (quantityChanged) {
+    const locked = getDb()
+      .select({ id: purchaseOrders.id })
+      .from(purchaseOrders)
+      .where(
+        and(
+          eq(purchaseOrders.orgId, user.orgId),
+          eq(purchaseOrders.requirementId, id),
+        ),
+      )
+      .get();
+    const agreed = getDb()
+      .select({ id: negotiations.id })
+      .from(negotiations)
+      .where(
+        and(
+          eq(negotiations.orgId, user.orgId),
+          eq(negotiations.requirementId, id),
+          eq(negotiations.status, "agreed"),
+        ),
+      )
+      .get();
+    if (locked || agreed) {
+      return actionError(
+        "Quantity, unit, and product are locked once a negotiation is agreed or a purchase order exists.",
+      );
+    }
+  }
 
   getDb().transaction((tx) => {
     tx.update(requirements)

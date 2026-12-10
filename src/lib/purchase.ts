@@ -210,7 +210,7 @@ export function reconcilePurchaseOrder(input: {
   let status: ReconciliationStatus = "matched";
   if (!hasAnyRecord) {
     status = "matched";
-  } else if (flags.some((f) => f.severity === "discrepancy") || flags.length > 0) {
+  } else if (flags.some((f) => f.severity === "discrepancy")) {
     status = input.alreadyResolved ? "resolved" : "discrepancy_open";
   }
 
