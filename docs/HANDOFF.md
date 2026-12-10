@@ -1,6 +1,8 @@
 # Handoff
 
-Last updated: 2026-12-06. Spec `007-production-deployment-recovery` is implemented and locally verified. The remaining item is T013 in `specs/007-production-deployment-recovery/tasks.md`, which requires an approved host, TLS hostname, remote backup repository, and alert destination. Then collect seven days of backup freshness and complete an independent operator rehearsal using `docs/DEPLOYMENT_RUNBOOK.md`.
+Last updated: 2026-12-10. Spec `007-production-deployment-recovery` is implemented and locally verified. The remaining item is T013 in `specs/007-production-deployment-recovery/tasks.md`, which requires an approved host, TLS hostname, remote backup repository, and alert destination. Then collect seven days of backup freshness and complete an independent operator rehearsal using `docs/DEPLOYMENT_RUNBOOK.md`.
+
+Latest commit `e14706c` is an audit hardening pass over orders, integration, and extraction. It added migration `drizzle/0006_broad_luke_cage.sql` (partial unique index on `organizations.whatsapp_phone_id`) and fixed the walk-away price guard, ambiguous WhatsApp routing, warning-only reconciliation blocking, PDF inflation limits, `GST Rate: 18%` parsing, post-agreement requirement edits, revised-delivery promise overwrites, and outreach retry regressions.
 
 ## State
 
@@ -17,9 +19,9 @@ pnpm typecheck && pnpm test && pnpm lint && pnpm build
 
 ## Verification status
 
-On 2026-12-10, `pnpm typecheck`, `pnpm test`, `pnpm lint`, and `pnpm build` all passed in this workspace (14 test files, 100 tests, 24 app/API routes). Local HTTPS verification used isolated SQLite and upload paths, an encrypted local restic repository, and a local alert receiver. See `docs/PROGRESS.md` for the checks.
+On 2026-12-10, `pnpm typecheck`, `pnpm test`, `pnpm lint`, and `pnpm build` all passed in this workspace (14 test files, 102 tests, 24 app/API routes). Local HTTPS verification used isolated SQLite and upload paths, an encrypted local restic repository, and a local alert receiver. See `docs/PROGRESS.md` for the checks.
 
-- **Automated tests (14 files, 100 tests)**: PO CSV serialization and export, pure domain/parsers, LLM guardrails, channel normalization/HMAC, DB bootstrap and isolation, end-to-end server actions & webhooks, team invitations & session revocation, durable `429` rate limit, `/api/health`, online backup + restore drill integrity/parity, PostgreSQL SQL export parity, and 100-op WAL concurrency load check.
+- **Automated tests (14 files, 102 tests)**: PO CSV serialization and export, pure domain/parsers, LLM guardrails, channel normalization/HMAC, DB bootstrap and isolation, end-to-end server actions & webhooks, team invitations & session revocation, durable `429` rate limit, `/api/health`, online backup + restore drill integrity/parity, PostgreSQL SQL export parity, and 100-op WAL concurrency load check.
 - **Browser & CLI verification (headless Firefox Marionette + `tsx`)**: verified `/api/health` (`200`, CSP/CORP headers), `/app/settings` (team invite creation, SSO & telemetry panels, zero CSP violations, `0px` horizontal overflow), `/invite/[token]` buyer onboarding & non-owner RBAC lockout, plus live CLI execution of `pnpm db:backup`, `pnpm db:restore`, and `pnpm db:pg-export`.
 - **Not executed offline**: live external API calls to third-party endpoints (Gemini, OpenAI, Meta WhatsApp Cloud API, Resend, external OIDC IdP, live PostgreSQL TCP server — no network / `pg` runtime package inside sandbox).
 
