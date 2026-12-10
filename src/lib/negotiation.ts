@@ -670,7 +670,7 @@ export function evaluatePolicy(input: {
     return {
       allowed: true,
       decision: "pending_approval",
-      reason: `Landed total (${formatINR(landedTotalPaise)}) exceeds the organization approval threshold (${formatINR(approvalThresholdPaise)}). Submitted for owner approval.`,
+      reason: `Landed total (${formatINR(landedTotalPaise)}) is at or above the organization approval threshold (${formatINR(approvalThresholdPaise)}). Submitted for owner approval.`,
       exceedsThreshold,
       exceedsWalkAway,
     };

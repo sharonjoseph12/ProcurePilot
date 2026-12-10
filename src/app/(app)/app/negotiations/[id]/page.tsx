@@ -554,8 +554,8 @@ export default async function NegotiationDetailPage({
               <div className="form-error" role="status" style={{ marginTop: 0 }}>
                 Awaiting owner approval · Submitted by {submittedByName ?? "Buyer"} on{" "}
                 {formatDateTime(negotiation.submittedAt)}. Landed total (
-                {formatINR(negotiation.currentLandedTotalPaise)}) exceeds the organization
-                approval threshold ({formatINR(approvalThresholdPaise)}).
+                {formatINR(negotiation.currentLandedTotalPaise)}) is at or above the
+                organization approval threshold ({formatINR(approvalThresholdPaise)}).
               </div>
               {canWrite && requirementOpen ? (
                 <div className="stack-sm">
@@ -639,8 +639,9 @@ export default async function NegotiationDetailPage({
             <div className="stack">
               {policyPreview.exceedsThreshold && user.role === "buyer" ? (
                 <SourceNote>
-                  Total exceeds the {formatINR(approvalThresholdPaise)} approval threshold.
-                  Submitting will route this agreement to an owner for final sign-off.
+                  Total is at or above the {formatINR(approvalThresholdPaise)} approval
+                  threshold. Submitting will route this agreement to an owner for final
+                  sign-off.
                 </SourceNote>
               ) : null}
 

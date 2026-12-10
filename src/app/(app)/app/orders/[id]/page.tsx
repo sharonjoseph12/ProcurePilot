@@ -98,7 +98,7 @@ export default async function OrderDetailPage({
 
   const canWrite = user.role !== "viewer";
   const threshold = org?.approvalThresholdPaise ?? 0;
-  const needsOwnerApproval = threshold > 0 && po.totalPaise > threshold;
+  const needsOwnerApproval = threshold > 0 && po.totalPaise >= threshold;
   const canRecordOps =
     canWrite &&
     (po.status === "sent" ||
@@ -166,7 +166,7 @@ export default async function OrderDetailPage({
               <p className="meta">
                 {po.status === "draft"
                   ? needsOwnerApproval && user.role !== "owner"
-                    ? `Total (${formatINR(po.totalPaise)}) exceeds the ${formatINR(threshold)} threshold; issuing sends it for owner approval.`
+                    ? `Total (${formatINR(po.totalPaise)}) is at or above the ${formatINR(threshold)} threshold; issuing sends it for owner approval.`
                     : "Review schedule and delivery details, then issue the PO."
                   : po.status === "awaiting_approval"
                     ? "Awaiting owner approval before issuance."

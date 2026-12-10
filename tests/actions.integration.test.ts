@@ -687,7 +687,7 @@ describe("purchase lifecycle, four-way reconciliation, and verified memory", () 
       city: "Pune",
       state: "Maharashtra",
       gstin: "",
-      approvalThreshold: "500000",
+      approvalThreshold: "588000",
     });
 
     await run(suppliers.createSupplier, {
@@ -757,7 +757,7 @@ describe("purchase lifecycle, four-way reconciliation, and verified memory", () 
     expect(po.poNumber).toMatch(/^PO-\d{4}-0001$/);
     expect(queries.getSourcingOrderHistory(owner.orgId, req.productKey)).toEqual([]);
 
-    // Buyer issuing above threshold moves PO to awaiting_approval; owner approves to sent
+    // Buyer issuing at threshold moves PO to awaiting_approval; owner approves to sent
     db.update(schema.users).set({ role: "buyer" }).run();
     await run(orders.advancePurchaseOrderStatus, { poId: po.id, action: "issue" });
     expect(db.select().from(schema.purchaseOrders).get()?.status).toBe("awaiting_approval");
@@ -833,6 +833,19 @@ describe("purchase lifecycle, four-way reconciliation, and verified memory", () 
     }]);
     expect(queries.getDashboard("other workspace").supplierPerformance).toEqual([]);
 
+
+    // Cannot inspect more units than were received
+    const overInspect = await run(orders.recordInspection, {
+      poId: po.id,
+      deliveryId: "",
+      inspectedQuantity: "2000",
+      acceptedQuantity: "2000",
+      defectiveQuantity: "0",
+      defectNotes: "",
+      inspectorName: "Riya",
+      inspectedAt: "2026-12-17",
+    });
+    expect(overInspect.result).toMatchObject({ ok: false });
 
     // Quality inspection: 1913 accepted, 37 defective
     await run(orders.recordInspection, {

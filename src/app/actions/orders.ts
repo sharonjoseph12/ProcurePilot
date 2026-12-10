@@ -389,7 +389,7 @@ export async function advancePurchaseOrderStatus(
 
   if (actionKind === "issue") {
     if (po.status !== "draft") return actionError("Only draft POs can be issued.");
-    if (threshold > 0 && po.totalPaise > threshold && user.role !== "owner") {
+    if (threshold > 0 && po.totalPaise >= threshold && user.role !== "owner") {
       nextStatus = "awaiting_approval";
     } else {
       nextStatus = "sent";
@@ -402,7 +402,7 @@ export async function advancePurchaseOrderStatus(
       return actionError("Only awaiting-approval POs can be approved.");
     }
     if (user.role !== "owner") {
-      return actionError("Only an owner can approve PO issuance above the threshold.");
+      return actionError("Only an owner can approve PO issuance at or above the threshold.");
     }
     nextStatus = "sent";
     approvedBy = user.id;
@@ -483,7 +483,7 @@ export async function advancePurchaseOrderStatus(
         recipientRole: "owner",
         kind: "approval_needed",
         title: `PO approval needed: ${po.poNumber}`,
-        body: `Purchase order total ${formatINR(po.totalPaise)} exceeds the organization approval threshold.`,
+        body: `Purchase order total ${formatINR(po.totalPaise)} is at or above the organization approval threshold.`,
         linkUrl: `/app/orders/${po.id}`,
         entityType: "purchase_order",
         entityId: po.id,
@@ -660,6 +660,31 @@ export async function recordInspection(
     return actionError(`Cannot inspect a ${po.status} PO.`);
   }
 
+  const receivedTotal = db
+    .select({ receivedQuantity: deliveries.receivedQuantity })
+    .from(deliveries)
+    .where(and(eq(deliveries.orgId, user.orgId), eq(deliveries.poId, po.id)))
+    .all()
+    .reduce((sum, row) => sum + row.receivedQuantity, 0);
+  const inspectedTotal = db
+    .select({ inspectedQuantity: inspections.inspectedQuantity })
+    .from(inspections)
+    .where(and(eq(inspections.orgId, user.orgId), eq(inspections.poId, po.id)))
+    .all()
+    .reduce((sum, row) => sum + row.inspectedQuantity, 0);
+
+  if (receivedTotal === 0) {
+    return actionError("Record a delivery before inspecting goods.");
+  }
+  if (inspectedTotal + data.inspectedQuantity > receivedTotal) {
+    return actionError(
+      `Only ${receivedTotal - inspectedTotal} received unit${
+        receivedTotal - inspectedTotal === 1 ? "" : "s"
+      } remain uninspected.`,
+      { inspectedQuantity: "Exceeds received units not yet inspected." },
+    );
+  }
+
   let deliveryId: string | null = null;
   if (data.deliveryId) {
     const del = db
@@ -713,7 +738,7 @@ export async function recordInspection(
       tx.update(documentUploads)
         .set({
           status: "confirmed",
-          linkedEntityType: "invoice",
+          linkedEntityType: "inspection",
           linkedEntityId: id,
           poId: po.id,
           updatedAt: now,
