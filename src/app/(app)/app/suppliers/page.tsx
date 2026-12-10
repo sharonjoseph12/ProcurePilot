@@ -8,6 +8,7 @@ export const metadata: Metadata = { title: "Suppliers" };
 
 export default async function SuppliersPage() {
   const user = await requireUser();
+  const canWrite = user.role !== "viewer";
   const suppliers = getSuppliers(user.orgId);
 
   return (
@@ -16,22 +17,22 @@ export default async function SuppliersPage() {
         eyebrow="Directory"
         title="Suppliers"
         description="The vendors behind your quotes. History is built from recorded outreach and offers."
-        actions={
+        actions={canWrite ? (
           <Link className="btn" href="/app/suppliers/new">
             Add supplier
           </Link>
-        }
+        ) : undefined}
       />
 
       {suppliers.length === 0 ? (
         <EmptyState
           title="No suppliers yet"
-          description="Add the businesses you buy from. A supplier can be as simple as a name and a phone number."
-          action={
+          description={canWrite ? "Add the businesses you buy from. Start with a name and contact details." : "Workspace suppliers will appear here."}
+          action={canWrite ? (
             <Link className="btn" href="/app/suppliers/new">
               Add your first supplier
             </Link>
-          }
+          ) : undefined}
         />
       ) : (
         <div className="table-wrap">

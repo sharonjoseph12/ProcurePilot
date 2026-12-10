@@ -2,21 +2,28 @@
 
 import Link from "next/link";
 
-export default function ErrorPage({ reset }: { error: Error; reset: () => void }) {
+export default function RootError({
+  error,
+  reset,
+}: {
+  error: Error & { digest?: string };
+  reset: () => void;
+}) {
   return (
-    <main id="main" className="auth-shell">
-      <div className="auth-card">
-        <p className="eyebrow">Something went wrong</p>
-        <h1 className="page-title">The page could not be loaded.</h1>
-        <p className="lede">
-          Your data was not changed by this error. Try again, or return to the overview.
+    <main className="app-page" style={{ maxWidth: "40rem", margin: "4rem auto", padding: "1.5rem" }}>
+      <div className="card stack">
+        <span className="eyebrow">Unexpected error</span>
+        <h1 style={{ margin: 0 }}>Something went wrong</h1>
+        <p className="meta" style={{ margin: 0 }}>
+          {error.message || "The page encountered an unexpected interruption."}
+          {error.digest ? ` (Ref: ${error.digest})` : ""}
         </p>
         <div className="row">
-          <button className="btn" onClick={reset} type="button">
+          <button className="btn" type="button" onClick={reset}>
             Try again
           </button>
           <Link className="btn btn-ghost" href="/app">
-            Overview
+            Back to overview
           </Link>
         </div>
       </div>

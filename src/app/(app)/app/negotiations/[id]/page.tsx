@@ -8,6 +8,8 @@ import {
   submitAgreement,
   updateNegotiationStrategy,
 } from "@/app/actions/negotiations";
+import { sendChannelMessage } from "@/app/actions/integrations";
+import { createPurchaseOrder } from "@/app/actions/orders";
 import { ActionForm } from "@/components/action-form";
 import { CopyButton } from "@/components/copy-button";
 import { NegotiationWorkbench } from "@/components/negotiation-workbench";
@@ -23,6 +25,7 @@ import {
   StatusBadge,
 } from "@/components/ui";
 import { computeBenchmark } from "@/lib/benchmark";
+import { getChannelStatus } from "@/lib/channels";
 import { formatDateTime, formatINR, paiseToRupeeInput } from "@/lib/format";
 import {
   buildSimulatorScenarios,
@@ -35,6 +38,7 @@ import {
   getBenchmarkObservations,
   getNegotiationDetail,
   getOrganization,
+  getPurchaseOrderByNegotiation,
   getSupplierMetrics,
   getSupplierNegotiationHistory,
 } from "@/lib/queries";
@@ -54,6 +58,7 @@ export default async function NegotiationDetailPage({
 
   const { negotiation, requirement, supplier, quote, rounds, submittedByName, approvedByName } =
     detail;
+  const existingPo = getPurchaseOrderByNegotiation(user.orgId, negotiation.id);
   const org = getOrganization(user.orgId);
   const approvalThresholdPaise = org?.approvalThresholdPaise ?? 0;
 
@@ -133,6 +138,7 @@ export default async function NegotiationDetailPage({
   const totalSavings = quote.landedTotalPaise - negotiation.currentLandedTotalPaise;
   const unitSavings = quote.landedUnitPaise - negotiation.currentLandedUnitPaise;
   const canWrite = user.role !== "viewer";
+  const channelStatus = getChannelStatus();
   const requirementOpen =
     requirement.status !== "approved" &&
     requirement.status !== "closed" &&
@@ -394,9 +400,45 @@ export default async function NegotiationDetailPage({
                   ) : null}
                   {round.message ? (
                     <div style={{ marginTop: "0.65rem" }} className="stack-sm">
-                      <div className="spread">
+                      <div className="spread" style={{ flexWrap: "wrap" }}>
                         <span className="eyebrow">Message</span>
-                        <CopyButton text={round.message} />
+                        <div className="row" style={{ flexWrap: "wrap" }}>
+                          <CopyButton text={round.message} />
+                          {canWrite && round.actor === "buyer" && round.kind === "counteroffer" ? (
+                            <>
+                              {channelStatus.whatsapp.configured ? (
+                                <ActionForm
+                                  action={sendChannelMessage}
+                                  submitLabel="Send WhatsApp"
+                                  submitClassName="btn btn-ghost btn-sm"
+                                  inline
+                                >
+                                  <input type="hidden" name="entityType" value="negotiation_round" />
+                                  <input type="hidden" name="entityId" value={round.id} />
+                                  <input type="hidden" name="channel" value="whatsapp" />
+                                </ActionForm>
+                              ) : null}
+                              {channelStatus.email.configured ? (
+                                <ActionForm
+                                  action={sendChannelMessage}
+                                  submitLabel="Send Email"
+                                  submitClassName="btn btn-ghost btn-sm"
+                                  inline
+                                >
+                                  <input type="hidden" name="entityType" value="negotiation_round" />
+                                  <input type="hidden" name="entityId" value={round.id} />
+                                  <input type="hidden" name="channel" value="email" />
+                                </ActionForm>
+                              ) : null}
+                              {!channelStatus.whatsapp.configured &&
+                              !channelStatus.email.configured ? (
+                                <span className="hint" style={{ margin: 0 }}>
+                                  Manual copy mode (live channel env not configured)
+                                </span>
+                              ) : null}
+                            </>
+                          ) : null}
+                        </div>
                       </div>
                       <pre
                         style={{
@@ -471,20 +513,38 @@ export default async function NegotiationDetailPage({
           </div>
 
           {negotiation.status === "agreed" ? (
-            <div className="card card-tight" style={{ background: "var(--wash)" }}>
-              <p className="eyebrow">Approved agreement</p>
-              <p className="meta" style={{ marginTop: "0.35rem" }}>
-                Approved by <strong>{approvedByName ?? "Owner"}</strong> on{" "}
-                {formatDateTime(negotiation.approvedAt)}
-                {submittedByName ? ` (submitted by ${submittedByName})` : ""}.
-              </p>
+            <div className="card card-tight stack-sm" style={{ background: "var(--wash)" }}>
+              <div className="spread">
+                <div>
+                  <p className="eyebrow">Approved agreement</p>
+                  <p className="meta" style={{ marginTop: "0.35rem" }}>
+                    Approved by <strong>{approvedByName ?? "Owner"}</strong> on{" "}
+                    {formatDateTime(negotiation.approvedAt)}
+                    {submittedByName ? ` (submitted by ${submittedByName})` : ""}.
+                  </p>
+                </div>
+                {existingPo ? (
+                  <Link className="btn btn-sm" href={`/app/orders/${existingPo.id}`}>
+                    Open {existingPo.poNumber}
+                  </Link>
+                ) : canWrite ? (
+                  <ActionForm
+                    action={createPurchaseOrder}
+                    submitLabel="Generate purchase order"
+                    submitClassName="btn btn-sm"
+                    inline
+                  >
+                    <input type="hidden" name="negotiationId" value={negotiation.id} />
+                  </ActionForm>
+                ) : null}
+              </div>
               {negotiation.overrideReason ? (
-                <p className="meta" style={{ marginTop: "0.25rem" }}>
+                <p className="meta">
                   Override reason: {negotiation.overrideReason}
                 </p>
               ) : null}
               {negotiation.outcomeNote ? (
-                <p className="meta" style={{ marginTop: "0.25rem" }}>
+                <p className="meta">
                   Note: {negotiation.outcomeNote}
                 </p>
               ) : null}

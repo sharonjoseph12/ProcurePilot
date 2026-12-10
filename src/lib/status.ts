@@ -1,4 +1,9 @@
-import type { NegotiationStatus, RequirementStatus } from "./db/schema";
+import type {
+  NegotiationStatus,
+  PoStatus,
+  ReconciliationStatus,
+  RequirementStatus,
+} from "./db/schema";
 
 export const REQUIREMENT_STATUS_LABELS: Record<RequirementStatus, string> = {
   draft: "Draft",
@@ -26,6 +31,22 @@ export const NEGOTIATION_STATUS_LABELS: Record<NegotiationStatus, string> = {
   agreed: "Agreed",
   walked_away: "Walked away",
   rejected: "Rejected",
+};
+
+export const PO_STATUS_LABELS: Record<PoStatus, string> = {
+  draft: "Draft",
+  awaiting_approval: "Awaiting approval",
+  sent: "Sent",
+  acknowledged: "Acknowledged",
+  partially_delivered: "Partially delivered",
+  completed: "Completed",
+  cancelled: "Cancelled",
+};
+
+export const RECONCILIATION_STATUS_LABELS: Record<ReconciliationStatus, string> = {
+  matched: "Matched",
+  discrepancy_open: "Discrepancy open",
+  resolved: "Resolved",
 };
 
 export function nextStatuses(status: RequirementStatus): RequirementStatus[] {

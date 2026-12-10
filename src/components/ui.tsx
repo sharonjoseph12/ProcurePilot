@@ -1,9 +1,20 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
-import type { NegotiationStatus, RequirementStatus, Verification } from "@/lib/db/schema";
+import type {
+  NegotiationStatus,
+  PoStatus,
+  ReconciliationStatus,
+  RequirementStatus,
+  Verification,
+} from "@/lib/db/schema";
 import type { BenchmarkPosition } from "@/lib/benchmark";
 import { formatINR } from "@/lib/format";
-import { NEGOTIATION_STATUS_LABELS, REQUIREMENT_STATUS_LABELS } from "@/lib/status";
+import {
+  NEGOTIATION_STATUS_LABELS,
+  PO_STATUS_LABELS,
+  RECONCILIATION_STATUS_LABELS,
+  REQUIREMENT_STATUS_LABELS,
+} from "@/lib/status";
 
 export function Logo({ href = "/" }: { href?: string }) {
   return (
@@ -112,6 +123,30 @@ export function NegotiationStatusBadge({ status }: { status: NegotiationStatus }
         ? "outline"
         : "muted";
   return <Badge tone={tone}>{NEGOTIATION_STATUS_LABELS[status]}</Badge>;
+}
+
+export function PoStatusBadge({ status }: { status: PoStatus }) {
+  const tone =
+    status === "completed"
+      ? "solid"
+      : status === "cancelled" || status === "draft"
+        ? "outline"
+        : "muted";
+  return <Badge tone={tone}>{PO_STATUS_LABELS[status]}</Badge>;
+}
+
+export function ReconciliationStatusBadge({
+  status,
+}: {
+  status: ReconciliationStatus;
+}) {
+  const tone =
+    status === "matched"
+      ? "solid"
+      : status === "discrepancy_open"
+        ? "outline"
+        : "muted";
+  return <Badge tone={tone}>{RECONCILIATION_STATUS_LABELS[status]}</Badge>;
 }
 
 export function VerificationBadge({ verification }: { verification: Verification }) {

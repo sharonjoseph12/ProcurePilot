@@ -13,6 +13,7 @@ export const metadata: Metadata = { title: "Requirements" };
 
 export default async function RequirementsPage() {
   const user = await requireUser();
+  const canWrite = user.role !== "viewer";
   const requirements = getRequirements(user.orgId);
 
   return (
@@ -21,22 +22,22 @@ export default async function RequirementsPage() {
         eyebrow="Procurement"
         title="Requirements"
         description="Every purchase need, its specifications, and the quotes attached to it."
-        actions={
+        actions={canWrite ? (
           <Link className="btn" href="/app/requirements/new">
             New requirement
           </Link>
-        }
+        ) : undefined}
       />
 
       {requirements.length === 0 ? (
         <EmptyState
           title="No requirements yet"
-          description="Start with a sentence. ProcurePilot extracts the quantity, target price, specifications, and delivery date for you to confirm."
-          action={
+          description={canWrite ? "Start with a sentence. Review the extracted quantity, target price, specifications, and delivery date." : "Purchase requirements will appear here."}
+          action={canWrite ? (
             <Link className="btn" href="/app/requirements/new">
               Describe a requirement
             </Link>
-          }
+          ) : undefined}
         />
       ) : (
         <div className="table-wrap">

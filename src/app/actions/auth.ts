@@ -107,6 +107,10 @@ export async function login(
     return actionError("Email or password is incorrect.");
   }
 
+  if (user.disabledAt) {
+    return actionError("This account has been disabled. Contact your workspace owner.");
+  }
+
   clearLoginAttempts(email);
   writeAudit(getDb(), {
     orgId: user.orgId,

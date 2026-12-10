@@ -10,6 +10,7 @@ import {
   createSession,
   destroySession,
   requireUser,
+  revokeAllUserSessions,
 } from "@/lib/session";
 import {
   changePasswordSchema,
@@ -96,6 +97,7 @@ export async function changePassword(
   });
 
   await destroySession();
+  revokeAllUserSessions(user.id);
   await createSession(user.id);
   redirect("/app/settings?saved=password");
 }

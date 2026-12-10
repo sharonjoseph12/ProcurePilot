@@ -8,6 +8,8 @@ import {
   Fact,
   NegotiationStatusBadge,
   PageHeader,
+  PoStatusBadge,
+  ReconciliationStatusBadge,
   Stat,
   VerificationBadge,
 } from "@/components/ui";
@@ -18,7 +20,9 @@ import {
   getSupplierMetrics,
   getSupplierNegotiationHistory,
   getSupplierOutreachHistory,
+  getSupplierPurchaseOrders,
   getSupplierQuoteHistory,
+  getSupplierVerifiedMetrics,
 } from "@/lib/queries";
 import { requireUser } from "@/lib/session";
 import {
@@ -39,6 +43,8 @@ export default async function SupplierPage({
   if (!supplier) notFound();
 
   const metrics = getSupplierMetrics(user.orgId, supplier.id);
+  const verified = getSupplierVerifiedMetrics(user.orgId, supplier.id);
+  const purchaseOrders = getSupplierPurchaseOrders(user.orgId, supplier.id);
   const quoteHistory = getSupplierQuoteHistory(user.orgId, supplier.id);
   const outreachHistory = getSupplierOutreachHistory(user.orgId, supplier.id);
   const { rows: negotiationHistory, pastRecords } = getSupplierNegotiationHistory(
@@ -68,11 +74,11 @@ export default async function SupplierPage({
         ]
           .filter(Boolean)
           .join(" · ")}
-        actions={
+        actions={user.role !== "viewer" ? (
           <Link className="btn btn-ghost" href={`/app/suppliers/${supplier.id}/edit`}>
             Edit supplier
           </Link>
-        }
+        ) : undefined}
       />
 
       <div className="row">
@@ -110,7 +116,7 @@ export default async function SupplierPage({
               ? `${negotiationProfile.agreedCount} agreed · avg ${(
                   negotiationProfile.averageConcessionBp / 100
                 ).toFixed(1)}% cut`
-              : "Delivery & quality not yet measured"
+              : `${negotiationProfile.agreedCount} agreed · ${purchaseOrders.length} PO${purchaseOrders.length === 1 ? "" : "s"}`
           }
         />
       </section>
@@ -185,15 +191,79 @@ export default async function SupplierPage({
 
         <Card title="Delivery and quality">
           <p className="meta">
-            Verified delivery reliability and quality require completed purchase orders with
-            receipts and inspections. This workspace does not have those records yet, so
-            ProcurePilot shows no score rather than guessing.
+            {verified.measuredDeliveries > 0 || verified.inspectedUnits > 0
+              ? "Verified delivery reliability and quality outcomes recorded from purchase orders, receipts, and inspections."
+              : "Verified delivery reliability and quality require purchase orders with receipts and inspections. No records exist yet, so ProcurePilot shows no score rather than guessing."}
           </p>
           <div className="grid-2" style={{ marginTop: "1rem" }}>
-            <Fact label="On-time delivery">Not yet measured</Fact>
-            <Fact label="Defect rate">Not yet measured</Fact>
+            <Fact label="On-time delivery">
+              {verified.onTimeDeliveryRate !== null
+                ? `${verified.onTimeDeliveryRate}% (${verified.onTimeDeliveries} of ${verified.measuredDeliveries} measured${
+                    verified.averageDelayDays && verified.averageDelayDays > 0
+                      ? `, avg +${verified.averageDelayDays}d`
+                      : ""
+                  })`
+                : "Not yet measured"}
+            </Fact>
+            <Fact label="Defect rate">
+              {verified.defectRateBp !== null
+                ? `${(verified.defectRateBp / 100).toFixed(2)}% (${verified.defectiveUnits} defective of ${verified.inspectedUnits} inspected)`
+                : "Not yet measured"}
+            </Fact>
           </div>
         </Card>
+      </section>
+
+      <section className="stack">
+        <div className="spread">
+          <h2 style={{ fontSize: "1.35rem" }}>Purchase orders</h2>
+          <span className="meta">{purchaseOrders.length} recorded</span>
+        </div>
+        {purchaseOrders.length === 0 ? (
+          <EmptyState
+            title="No purchase orders yet"
+            description="Generate a purchase order from an approved agreement to begin tracking verified outcomes."
+          />
+        ) : (
+          <div className="table-wrap">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>PO</th>
+                  <th>Requirement</th>
+                  <th>Total</th>
+                  <th>Promised</th>
+                  <th>Status</th>
+                  <th>Reconciliation</th>
+                </tr>
+              </thead>
+              <tbody>
+                {purchaseOrders.map((po) => (
+                  <tr key={po.id}>
+                    <td>
+                      <Link className="link" href={`/app/orders/${po.id}`}>
+                        {po.poNumber}
+                      </Link>
+                    </td>
+                    <td>{po.requirementTitle}</td>
+                    <td className="num">{formatINR(po.totalPaise)}</td>
+                    <td className="num">{formatDate(po.promisedDeliveryDate)}</td>
+                    <td>
+                      <PoStatusBadge status={po.status} />
+                    </td>
+                    <td>
+                      {po.reconciliationStatus ? (
+                        <ReconciliationStatusBadge status={po.reconciliationStatus} />
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
 
       <section className="stack">

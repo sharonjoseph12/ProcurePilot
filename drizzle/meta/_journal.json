@@ -15,6 +15,34 @@
       "when": 1796412012143,
       "tag": "0001_furry_ronan",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1796413969275,
+      "tag": "0002_workable_eternity",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1796414974262,
+      "tag": "0003_silly_swordsman",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1796416680740,
+      "tag": "0004_normal_millenium_guard",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1796561289805,
+      "tag": "0005_outreach_follow_ups",
+      "breakpoints": true
     }
   ]
 }

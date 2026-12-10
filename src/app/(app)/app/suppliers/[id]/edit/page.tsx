@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { updateSupplier } from "@/app/actions/suppliers";
 import { SupplierForm } from "@/components/supplier-form";
 import { Card, PageHeader } from "@/components/ui";
@@ -18,6 +18,7 @@ export default async function EditSupplierPage({
   const { id } = await params;
   const supplier = getSupplier(user.orgId, id);
   if (!supplier) notFound();
+  if (user.role === "viewer") redirect(`/app/suppliers/${supplier.id}`);
 
   return (
     <div className="app-page">

@@ -1,16 +1,15 @@
 "use server";
 
-import { randomUUID } from "node:crypto";
-import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
 import { and, eq } from "drizzle-orm";
+import { actionError, type ActionState } from "@/lib/action-state";
 import { getDb } from "@/lib/db";
-import { quotes, requirements, suppliers } from "@/lib/db/schema";
+import { requirements, suppliers } from "@/lib/db/schema";
 import { computeLandedCost } from "@/lib/money";
+import { checkRequirementAcceptsQuotes, insertQuoteRecord } from "@/lib/quote-write";
 import { requireUser } from "@/lib/session";
 import { parseForm, quoteSchema } from "@/lib/validation";
-import { actionError, type ActionState } from "@/lib/action-state";
-import { writeAudit } from "@/lib/audit";
 
 export async function createQuote(
   _previous: ActionState,
@@ -40,7 +39,8 @@ export async function createQuote(
       ),
     )
     .get();
-  if (!requirement) return actionError("Requirement not found.");
+  const reqError = checkRequirementAcceptsQuotes(requirement);
+  if (reqError || !requirement) return actionError(reqError ?? "Requirement not found.");
 
   const supplier = db
     .select({ id: suppliers.id })
@@ -66,60 +66,35 @@ export async function createQuote(
     );
   }
 
-  const id = randomUUID();
-  const now = new Date().toISOString();
+  const docId = String(formData.get("documentId") ?? "").trim();
 
   db.transaction((tx) => {
-    tx.insert(quotes)
-      .values({
-        id,
-        orgId: user.orgId,
-        requirementId: data.requirementId,
-        supplierId: data.supplierId,
-        rawText: data.rawText,
-        unitPricePaise: data.unitPrice,
-        gstRateBp: data.gstRate,
-        gstIncluded: data.gstIncluded,
-        transportPaise: data.transport ?? 0,
-        packagingPaise: data.packaging ?? 0,
-        otherPaise: data.other ?? 0,
-        gstPaise: landed.gstPaise,
-        landedTotalPaise: landed.landedTotalPaise,
-        landedUnitPaise: landed.landedUnitPaise,
-        deliveryDays: data.deliveryDays,
-        paymentTerms: data.paymentTerms,
-        moq: data.moq,
-        validity: data.validity,
-        specsNote: data.specsNote,
-        createdBy: user.id,
-        createdAt: now,
-      })
-      .run();
-
-    if (requirement.status === "sourcing") {
-      tx.update(requirements)
-        .set({ status: "quoted", updatedAt: now })
-        .where(eq(requirements.id, data.requirementId))
-        .run();
-    }
-
-    writeAudit(tx, {
+    insertQuoteRecord(tx, {
       orgId: user.orgId,
       userId: user.id,
-      action: "quote.create",
-      entityType: "quote",
-      entityId: id,
-      detail: {
-        requirementId: data.requirementId,
-        supplierId: data.supplierId,
-        landedTotalPaise: landed.landedTotalPaise,
-        landedUnitPaise: landed.landedUnitPaise,
-      },
+      requirement,
+      supplierId: data.supplierId,
+      rawText: data.rawText,
+      unitPricePaise: data.unitPrice,
+      gstRateBp: data.gstRate,
+      gstIncluded: data.gstIncluded,
+      transportPaise: data.transport ?? 0,
+      packagingPaise: data.packaging ?? 0,
+      otherPaise: data.other ?? 0,
+      landed,
+      deliveryDays: data.deliveryDays,
+      paymentTerms: data.paymentTerms,
+      moq: data.moq,
+      validity: data.validity,
+      specsNote: data.specsNote,
+      documentId: docId || null,
+      auditAction: "quote.create",
     });
   });
 
   revalidatePath("/app");
   revalidatePath("/app/requirements");
   revalidatePath(`/app/requirements/${data.requirementId}`);
+  revalidatePath("/app/inbox");
   redirect(`/app/requirements/${data.requirementId}`);
 }

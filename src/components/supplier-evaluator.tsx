@@ -115,8 +115,9 @@ export function SupplierEvaluator({
       </div>
 
       <SourceNote>
-        Delivery reliability and defect rates require completed purchase orders and receipts
-        (Phase 3). Recommendations cite observed quote, outreach, and negotiation facts only.
+        Delivery reliability and defect rates reflect verified purchase-order receipts and
+        inspections where available; unmeasured suppliers are kept neutral and labelled not yet
+        measured.
       </SourceNote>
     </Card>
   );

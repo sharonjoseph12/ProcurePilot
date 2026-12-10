@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { cache } from "react";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { and, eq, gt, lt } from "drizzle-orm";
+import { and, eq, gt, isNull, lt, ne } from "drizzle-orm";
 import { getDb } from "./db";
 import { loginAttempts, organizations, sessions, users, type Role } from "./db/schema";
 import { hashSessionToken, newSessionToken } from "./auth";
@@ -69,6 +69,7 @@ export const getSessionUser = cache(async (): Promise<SessionUser | null> => {
       and(
         eq(sessions.id, hashSessionToken(token)),
         gt(sessions.expiresAt, new Date().toISOString()),
+        isNull(users.disabledAt),
       ),
     )
     .get();
@@ -86,6 +87,23 @@ export async function requireOwner(): Promise<SessionUser> {
   const user = await requireUser();
   if (user.role !== "owner") redirect("/app/settings?error=owner-only");
   return user;
+}
+
+export async function getActiveSessionTokenHash(): Promise<string | null> {
+  const token = (await cookies()).get(SESSION_COOKIE)?.value;
+  return token ? hashSessionToken(token) : null;
+}
+
+export function revokeAllUserSessions(userId: string): void {
+  getDb().delete(sessions).where(eq(sessions.userId, userId)).run();
+}
+
+export function revokeOtherUserSessions(userId: string, keepTokenHash: string): number {
+  const res = getDb()
+    .delete(sessions)
+    .where(and(eq(sessions.userId, userId), ne(sessions.id, keepTokenHash)))
+    .run();
+  return res.changes;
 }
 
 export async function destroySession(): Promise<void> {

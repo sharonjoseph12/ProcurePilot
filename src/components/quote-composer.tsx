@@ -1,8 +1,9 @@
 "use client";
 
-import { useActionState, useState } from "react";
+import { useActionState, useRef, useState, useTransition } from "react";
+import { extractDocumentForQuote } from "@/app/actions/integrations";
 import { SubmitButton } from "@/components/action-form";
-import { Field, WarningList } from "@/components/ui";
+import { Badge, Field, WarningList } from "@/components/ui";
 import { IDLE, type ActionState } from "@/lib/action-state";
 import { formatINR, paiseToRupeeInput } from "@/lib/format";
 import {
@@ -10,7 +11,7 @@ import {
   parsePercentToBp,
   parseRupeesToPaise,
 } from "@/lib/money";
-import { parseQuote } from "@/lib/quote-parser";
+import { parseQuote, type ParsedQuote } from "@/lib/quote-parser";
 
 export function QuoteComposer({
   action,
@@ -18,13 +19,21 @@ export function QuoteComposer({
   quantity,
   unit,
   suppliers,
+  llmConfigured = false,
+  llmProvider = null,
 }: {
   action: (state: ActionState, formData: FormData) => Promise<ActionState>;
   requirementId: string;
   quantity: number;
   unit: string;
   suppliers: Array<{ id: string; name: string }>;
+  llmConfigured?: boolean;
+  llmProvider?: string | null;
 }) {
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [extractPending, startExtractTransition] = useTransition();
+  const [documentId, setDocumentId] = useState("");
+  const [extractProvider, setExtractProvider] = useState<string | null>(null);
   const [form, setForm] = useState({
     supplierId: suppliers[0]?.id ?? "",
     rawText: "",
@@ -47,14 +56,10 @@ export function QuoteComposer({
     setForm((current) => ({ ...current, [key]: value }));
   }
 
-  function extract() {
-    if (!form.rawText.trim()) {
-      setWarnings(["Paste a supplier message or quote first."]);
-      return;
-    }
-    const parsed = parseQuote(form.rawText, quantity);
+  function applyParsed(parsed: ParsedQuote, extractedText?: string) {
     setForm((current) => ({
       ...current,
+      rawText: extractedText && !current.rawText ? extractedText : current.rawText,
       unitPrice:
         parsed.unitPricePaise !== null
           ? paiseToRupeeInput(parsed.unitPricePaise)
@@ -71,6 +76,37 @@ export function QuoteComposer({
       specsNote: parsed.specsNote || current.specsNote,
     }));
     setWarnings(parsed.warnings);
+  }
+
+  function extract() {
+    if (!form.rawText.trim()) {
+      setWarnings(["Paste a supplier message or quote first."]);
+      return;
+    }
+    applyParsed(parseQuote(form.rawText, quantity));
+  }
+
+  function extractFromFile() {
+    const file = fileRef.current?.files?.[0];
+    if (!file) {
+      setWarnings(["Choose a quotation PDF or image file first."]);
+      return;
+    }
+    const fd = new FormData();
+    fd.set("requirementId", requirementId);
+    fd.set("supplierId", form.supplierId);
+    fd.set("file", file);
+
+    startExtractTransition(async () => {
+      const res = await extractDocumentForQuote(fd);
+      if (!res.ok) {
+        setWarnings([res.error]);
+        return;
+      }
+      setDocumentId(res.documentId);
+      setExtractProvider(`${res.provider} (${res.status.replace("_", " ")})`);
+      applyParsed(res.fields, res.extractedText);
+    });
   }
 
   const unitPaise = parseRupeesToPaise(form.unitPrice);
@@ -95,6 +131,38 @@ export function QuoteComposer({
   return (
     <form action={formAction} className="stack">
       <input type="hidden" name="requirementId" value={requirementId} />
+      <input type="hidden" name="documentId" value={documentId} />
+
+      <div className="card-muted stack-sm">
+        <div className="spread">
+          <span className="eyebrow">Upload quotation PDF or image</span>
+          <Badge tone={llmConfigured ? "solid" : "outline"}>
+            {llmConfigured ? `PDF + ${llmProvider}` : "Deterministic PDF"}
+          </Badge>
+        </div>
+        <div className="row" style={{ flexWrap: "wrap" }}>
+          <input
+            ref={fileRef}
+            className="input"
+            type="file"
+            name="quoteDocument"
+            aria-label="Supplier quotation document"
+            accept=".pdf,image/png,image/jpeg,image/webp"
+            style={{ maxWidth: "22rem" }}
+          />
+          <button
+            className="btn btn-ghost btn-sm"
+            type="button"
+            onClick={extractFromFile}
+            disabled={extractPending}
+          >
+            {extractPending ? "Extracting…" : "Upload & extract"}
+          </button>
+          {extractProvider ? (
+            <Badge tone="outline">Extracted: {extractProvider}</Badge>
+          ) : null}
+        </div>
+      </div>
 
       <div className="stack-sm">
         <label className="label" htmlFor="rawText">

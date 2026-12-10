@@ -1,12 +1,17 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { redirect } from "next/navigation";
+import { requireUser } from "@/lib/session";
 import { createSupplier } from "@/app/actions/suppliers";
 import { SupplierForm } from "@/components/supplier-form";
 import { Card, PageHeader } from "@/components/ui";
 
 export const metadata: Metadata = { title: "Add supplier" };
 
-export default function NewSupplierPage() {
+export default async function NewSupplierPage() {
+  const user = await requireUser();
+  if (user.role === "viewer") redirect("/app/suppliers");
+
   return (
     <div className="app-page">
       <PageHeader

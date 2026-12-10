@@ -12,13 +12,6 @@ const INR_PAISE = new Intl.NumberFormat("en-IN", {
   minimumFractionDigits: 2,
 });
 
-const INR_COMPACT = new Intl.NumberFormat("en-IN", {
-  style: "currency",
-  currency: "INR",
-  notation: "compact",
-  maximumFractionDigits: 1,
-});
-
 const DATE = new Intl.DateTimeFormat("en-IN", {
   day: "numeric",
   month: "short",
@@ -37,10 +30,6 @@ const DATE_TIME = new Intl.DateTimeFormat("en-IN", {
 
 export function formatINR(paise: number): string {
   return (paise % 100 === 0 ? INR_WHOLE : INR_PAISE).format(paise / 100);
-}
-
-export function formatINRCompact(paise: number): string {
-  return INR_COMPACT.format(paise / 100);
 }
 
 /** Formats a `YYYY-MM-DD` date or full ISO timestamp in Asia/Kolkata without drift. */
@@ -79,13 +68,4 @@ export function addDays(isoDate: string, days: number): string {
   const date = new Date(`${isoDate.slice(0, 10)}T12:00:00Z`);
   date.setUTCDate(date.getUTCDate() + days);
   return date.toISOString().slice(0, 10);
-}
-
-export function initials(name: string): string {
-  return name
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((part) => part[0]?.toUpperCase() ?? "")
-    .join("");
 }

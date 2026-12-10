@@ -1,66 +1,61 @@
 # Progress
 
-Last updated: 2026-12-05
+Last updated: 2026-12-10
 
 ## Where we are
 
-**Phase 1 (Procurement core) & Phase 2 (Negotiation intelligence): complete.** All of
-`specs/001-procurement-core/tasks.md` (T001–T037) and `specs/002-negotiation/tasks.md` (T001–T022)
-are implemented, unit/integration tested, visually verified in headless Firefox, and building.
-Phase 3 (purchase lifecycle and memory) has not started.
+**Phases 1–5, codebase audit fixes, and printable PO / safe CSV export (`006-po-print-export`): complete.**
+All implementation tasks in specs `001`–`006` are checked off. The handoff still lists production deployment and live PostgreSQL cutover as outstanding.
 
-## Checks (last run 2026-12-05 01:15 IST)
+## Spec 007 implementation
+
+Production deployment and recovery code is implemented. The service checks persistent storage, Inbox offers tenant-scoped original downloads, the recovery CLI packages SQLite with referenced uploads, and operator scripts publish encrypted restic snapshots and send readiness and freshness alerts. Tasks T001–T012 are checked off. T013 still requires the hosted rehearsal, seven days of freshness evidence, and a second operator.
+
+Local HTTPS rehearsal verified buyer sign-in and Secure cookies, requirement creation, viewer write denial, cross-tenant download denial, restart persistence, and original-file download after isolated restore. An encrypted restic repository on local test storage exercised publication, restore, and interruption before eligibility tagging. The monitor sent both readiness and stale-backup alerts to a local HTTPS receiver. Corrupt and unsafe data cases were checked in automated tests.
+
+## Spec 008 implementation
+
+PRD §6.2 and §14 workspace supplier sourcing is implemented in `specs/008-supplier-sourcing/`. Buyers can search supplier names, categories and locations from a requirement, see matching categories or their own prior issued orders, and draft outreach through the existing audit trail. Prior order evidence excludes other workspaces, other products and unissued or cancelled orders. Tests cover search, ordering and isolation. Firefox verified the buyer flow through a draft and confirmed the supplier was removed from the new-outreach chooser. The form fit at 360 px without horizontal overflow.
+
+## Spec 009 implementation
+
+Buyers and owners can record completed contact attempts on unanswered supplier outreach. Follow-up history retains channel, recorder, timestamp and optional notes. The original message, send and reply timestamps, and response status stay intact. A retry creates one follow-up and one audit row. Verified at 360 px in Firefox, with a populated SQLite database upgrade, a SQLite backup and restore, and a PostgreSQL SQL export containing the recorded follow-up.
+
+## Spec 010 implementation
+
+The workspace now uses an ink rail on desktop and a paper mobile navigation sheet with shadcn-style Radix primitives and Tailwind motion utilities. Landing and Overview use the existing ink and paper palette. Viewer routes and controls align with mutation permissions. Overview includes pending supplier replies, dated delivery evidence, expected deliveries, delays and reconciliation counts. Clear inbound supplier delay notices link the matching open order in Inbox and preserve the order for buyer review.
+
+The PRD coverage review is in `specs/010-workspace-polish/coverage.md`. Firefox covered nine workspace routes at 768 px and 360 px, the desktop landing and overview, keyboard opening and dismissal, focus return, reduced motion, viewer routes and sign-out. The final mobile motion review confirmed the background stays aligned when closing. The supplier search-to-draft and follow-up flows also passed in Firefox. The production build passed when invoked directly with the approved Node runtime.
+
+## Checks
 
 | Command | Result |
 | --- | --- |
 | `pnpm typecheck` | clean |
-| `pnpm test` | 8 files, 62 tests passing |
+| `pnpm test` | 14 files, 100 tests passing |
 | `pnpm lint` | clean (0 errors, 0 warnings) |
-| `pnpm build` | success, 17 routes |
+| `pnpm build` | passed on 2026-12-10 with 24 app/API routes plus `/_not-found` |
+| `pnpm build --webpack` | passed on 2026-12-06 with the approved Node runtime, 24 app/API routes plus `/_not-found` |
+| Backup & restore drill | verified on 2026-12-05 (`pnpm db:backup`, `pnpm db:restore`, `pnpm db:pg-export`) |
 
-Built routes: `/`, `/login`, `/register`, `/app`, `/app/requirements`, `/app/requirements/new`,
-`/app/requirements/[id]`, `/app/requirements/[id]/edit`, `/app/negotiations`,
-`/app/negotiations/[id]`, `/app/suppliers`, `/app/suppliers/new`, `/app/suppliers/[id]`,
-`/app/suppliers/[id]/edit`, `/app/audit`, `/app/settings`, plus `_not-found`.
+The CSV assertion in `tests/csv.test.ts` expects `42.50` for 4,250 paise. The latest typecheck, tests, and lint passed. `systemd-analyze verify ops/procurepilot.service` and shell syntax checks passed.
+
+Built routes: `/`, `/login`, `/register`, `/invite/[token]`, `/api/health`, `/api/documents/[id]`, `/api/orders/export`, `/api/webhooks/inbound`, `/app`, `/app/inbox`, `/app/requirements`, `/app/requirements/new`, `/app/requirements/[id]`, `/app/requirements/[id]/edit`, `/app/negotiations`, `/app/negotiations/[id]`, `/app/orders`, `/app/orders/[id]`, `/app/suppliers`, `/app/suppliers/new`, `/app/suppliers/[id]`, `/app/suppliers/[id]/edit`, `/app/audit`, `/app/settings`, plus `/_not-found`.
 
 ## What exists
 
-Foundation & Domain (Phase 1 + Phase 2)
-- `src/lib/db/schema.ts` — `organizations`, `users`, `sessions`, `login_attempts`, `suppliers`,
-  `requirements`, `quotes`, `outreach`, `negotiations`, `negotiation_rounds`, `audit_log`.
-- `drizzle/0000_fresh_the_hood.sql` and `drizzle/0001_furry_ronan.sql` — applied automatically on open.
-- `src/lib/money.ts` — integer paise, `computeLandedCost`, `normalizeProductKey`, parsers.
-- `src/lib/format.ts` — INR/date formatting (`formatDate` handles both `YYYY-MM-DD` and UTC ISO timestamps in `Asia/Kolkata`; `formatINR` uses 0 decimals for whole rupees and 2 decimals when paise are non-zero).
-- `src/lib/negotiation.ts` — deterministic supplier negotiation profile (`< 2` completed marked insufficient), strategy derivation, multi-variable simulator scenarios (no unvalidated probabilities), counteroffer draft generation (omits walk-away), policy evaluation (`approvalThresholdPaise` + `maxUnitPaise`), and multi-factor supplier evaluation.
-- `src/lib/requirement-parser.ts`, `src/lib/quote-parser.ts`, `src/lib/benchmark.ts`, `src/lib/auth.ts`, `src/lib/session.ts`, `src/lib/queries.ts`, `src/lib/validation.ts`, `src/lib/status.ts`, `src/lib/outreach.ts`, `src/lib/audit.ts`.
-
-Server actions (`src/app/actions/`)
-- `auth.ts`, `requirements.ts`, `suppliers.ts`, `quotes.ts`, `outreach.ts`, `settings.ts`, `negotiations.ts`.
-- Every mutation checks role (`viewer` rejected), scopes by `org_id`, recomputes paise totals server-side, writes an audit row inside the transaction, and redirects.
-- Manual `"approved"` via `setRequirementStatus` is blocked; approvals flow exclusively through `submitAgreement` (`src/app/actions/negotiations.ts`), enforcing `organizations.approvalThresholdPaise` (owner gate) and `maxUnitPaise` (walk-away + owner override reason).
-
-UI
-- `src/app/globals.css` — two-color design system (`#14201A` ink, `#F4F1E9` paper) with `@layer base` properly ordered beneath `@layer components`, wrapped mobile nav, and `.table-compact`.
-- `src/components/negotiation-workbench.tsx` — interactive simulator scenarios, live integer-paise what-if preview, scenario-to-counteroffer loading, draft message generator, and copy button.
-- `src/components/supplier-evaluator.tsx` — priority toggle (`balanced`, `lowest_cost`, `fastest_delivery`, `verified_terms`) using latest negotiated offers and honest trade-offs.
-- `src/app/(app)/app/negotiations/` — negotiations list and conversation/ledger workspace (`[id]/page.tsx`) with supplier profile, editable strategy bounds, round ledger, workbench, and policy gate.
-- Dashboard (`app/page.tsx`), Requirement detail (`requirements/[id]/page.tsx`), Supplier intelligence (`suppliers/[id]/page.tsx`), and Settings (`settings/page.tsx`) updated for Phase 2.
+Foundation & Domain (Phases 1–5 + Audit Hardening)
+- `src/lib/db/schema.ts` & `drizzle/0000`–`0005` — 24 SQLite tables (`organizations`, `users`, `sessions`, `login_attempts`, `invitations`, `rate_limits`, `system_events`, `suppliers`, `requirements`, `quotes`, `outreach`, `outreach_follow_ups`, `negotiations`, `negotiation_rounds`, `purchase_orders`, `deliveries`, `inspections`, `invoices`, `reconciliations`, `document_uploads`, `inbound_messages`, `outbound_messages`, `notifications`, `audit_log`).
+- `src/lib/db/postgres-schema.ts` & `src/lib/db/pg-export.ts` — complete `drizzle-orm/pg-core` schema parity (`PG_TABLE_ORDER`, `bigint` for integer paise & epoch ms) and topological transactional SQL exporter (`pnpm db:pg-export`).
+- `src/lib/backup.ts`, `src/lib/db/backup.ts`, `src/lib/db/restore.ts` — atomic online SQLite backup (`pnpm db:backup`) and verified restore drill (`pnpm db:restore` checking `PRAGMA integrity_check`, `PRAGMA foreign_key_check`, SHA-256, and row-count parity).
+- `src/lib/session.ts`, `src/lib/auth.ts`, `src/app/actions/team.ts`, `src/app/(auth)/invite/[token]/page.tsx` — hashed single-use team invitations, role controls (`owner`/`buyer`/`viewer`) with last-owner lockout guard, member disabling with immediate session deletion, `changePassword` & `revokeOtherSessions` multi-session invalidation, and workspace SSO metadata readiness.
+- `src/lib/quote-write.ts` & `src/lib/queries.ts` — shared transactional quote insert + closed/cancelled requirement guard, batched dashboard delayed-PO query, unified negotiation + PO approval counters, and org-scoped queries across all modules.
+- `src/lib/rate-limit.ts`, `src/lib/observability.ts`, `src/app/api/health/route.ts`, `src/app/error.tsx`, `src/app/(app)/app/error.tsx`, `next.config.ts`, `docs/DEPLOYMENT_RUNBOOK.md` — durable DB rate limiting on webhooks/invites, secret-scrubbed telemetry (`system_events`), `/api/health`, recoverable error boundaries, `8mb` Server Action upload limit, hardened CSP + CORP headers, and deployment operations guide.
 
 Tests
-- `tests/money.test.ts`, `requirement-parser.test.ts`, `quote-parser.test.ts`, `benchmark.test.ts`, `auth.test.ts`, `negotiation.test.ts` — pure logic.
-- `tests/db.integration.test.ts` — migrations, tenant isolation, landed-cost & negotiation constraints.
-- `tests/actions.integration.test.ts` — end-to-end server actions for procurement core and negotiation/policy flow.
-
-Spec Kit
-- `specs/001-procurement-core/` and `specs/002-negotiation/` (all tasks checked), `.specify/memory/constitution.md`, `.specify/feature.json`, `docs/ROADMAP.md`.
-
-## Decisions worth remembering
-
-- `approvalThresholdPaise` gates final commercial approvals at or above the configured total: a buyer's submission moves the negotiation to `pending_approval`; only an owner can grant final `agreed` approval.
-- Walk-away ceilings (`maxUnitPaise`) block buyer counteroffers before insert and block buyer approvals; supplier asks above walk-away stay in the ledger, and owners can approve them only with an explicit `overrideReason` recorded in `negotiations` and `audit_log`.
-- Scenario acceptance probabilities remain omitted from the simulator until a validated prediction model with sufficient historical outcomes exists (PRD §6.7). Scenarios show sample size and the completed-negotiation date range.
-- Delivery punctuality and defect rates remain `"Not yet measured"` until Phase 3 adds purchase orders, receipts, and inspections.
+- `tests/` (14 files, 100 tests) covers domain calculations, parsers, LLM guardrails, DB constraints and tenant isolation, server actions and inbound webhooks, CSV serialization and order export, approval and delay counters, team RBAC, session revocation, rate limiting, health, backup/restore, PostgreSQL export parity, and WAL concurrency.
 
 ## Next
 
-1. Phase 3: purchase lifecycle and memory per `docs/ROADMAP.md` (`specs/003-purchase-lifecycle/`).
+1. Finish T013 in `specs/007-production-deployment-recovery/tasks.md` once the approved deployment host, HTTPS hostname, remote repository and operator alert destination are available.
+2. PRD §6.2 public supplier discovery awaits an approved sourcing provider.

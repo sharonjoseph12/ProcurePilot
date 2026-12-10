@@ -1,0 +1,21 @@
+[Unit]
+Description=ProcurePilot
+After=network.target
+
+[Service]
+User=procurepilot
+Group=procurepilot
+WorkingDirectory=/opt/procurepilot/current
+Environment=NODE_ENV=production
+EnvironmentFile=/etc/procurepilot/app.env
+ExecStartPre=/usr/bin/test -f ${DATABASE_PATH}
+ExecStartPre=/usr/bin/test -d ${UPLOAD_DIR}
+ExecStartPre=/usr/bin/test -w ${UPLOAD_DIR}
+ExecStartPre=/usr/bin/test "${SESSION_COOKIE_SECURE}" = true
+ExecStart=/usr/bin/env pnpm start --hostname 127.0.0.1 --port 3000
+Restart=on-failure
+RestartSec=5
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

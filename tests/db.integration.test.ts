@@ -15,6 +15,18 @@ describe("database bootstrap", () => {
     expect(names).toContain("quotes");
     expect(names).toContain("negotiations");
     expect(names).toContain("negotiation_rounds");
+    expect(names).toContain("purchase_orders");
+    expect(names).toContain("deliveries");
+    expect(names).toContain("inspections");
+    expect(names).toContain("invoices");
+    expect(names).toContain("reconciliations");
+    expect(names).toContain("document_uploads");
+    expect(names).toContain("inbound_messages");
+    expect(names).toContain("outbound_messages");
+    expect(names).toContain("notifications");
+    expect(names).toContain("invitations");
+    expect(names).toContain("rate_limits");
+    expect(names).toContain("system_events");
     expect(names).toContain("audit_log");
     sqlite.close();
   });
@@ -210,5 +222,171 @@ describe("tenant-scoped queries", () => {
         })
         .run(),
     ).toThrow();
+  });
+
+  it("isolates purchase orders and enforces unique supplier invoice numbers", () => {
+    const neg = db
+      .select()
+      .from(schema.negotiations)
+      .all()[0]!;
+    const poId = randomUUID();
+    db.insert(schema.purchaseOrders)
+      .values({
+        id: poId,
+        orgId: orgA,
+        negotiationId: neg.id,
+        requirementId: requirementA,
+        supplierId: supplierA,
+        poNumber: "PO-2026-0001",
+        status: "sent",
+        productName: "Cotton T-Shirts",
+        productKey: "cotton t shirt",
+        quantity: 2000,
+        unit: "pcs",
+        unitPricePaise: 28_000,
+        gstRateBp: 500,
+        gstIncluded: false,
+        transportPaise: 30_000,
+        gstPaise: landed.gstPaise,
+        totalPaise: landed.landedTotalPaise,
+        landedUnitPaise: landed.landedUnitPaise,
+        createdBy: userA,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .run();
+
+    expect(queries.getPurchaseOrders(orgA)).toHaveLength(1);
+    expect(queries.getPurchaseOrders(orgB)).toHaveLength(0);
+    expect(queries.getPurchaseOrderDetail(orgB, poId)).toBeNull();
+
+    db.insert(schema.invoices)
+      .values({
+        id: randomUUID(),
+        orgId: orgA,
+        poId,
+        supplierId: supplierA,
+        invoiceNumber: "INV-001",
+        invoiceDate: "2026-12-05",
+        invoicedQuantity: 2000,
+        invoicedUnitPaise: 28_000,
+        invoicedTaxPaise: landed.gstPaise,
+        invoicedExtrasPaise: 30_000,
+        invoicedTotalPaise: landed.landedTotalPaise,
+        createdBy: userA,
+        createdAt: now,
+      })
+      .run();
+
+    expect(() =>
+      db
+        .insert(schema.invoices)
+        .values({
+          id: randomUUID(),
+          orgId: orgA,
+          poId,
+          supplierId: supplierA,
+          invoiceNumber: "INV-001",
+          invoiceDate: "2026-12-06",
+          invoicedQuantity: 2000,
+          invoicedUnitPaise: 28_000,
+          invoicedTaxPaise: 0,
+          invoicedExtrasPaise: 0,
+          invoicedTotalPaise: 56_000_000,
+          createdBy: userA,
+          createdAt: now,
+        })
+        .run(),
+    ).toThrow();
+  });
+
+  it("isolates notifications, inbound messages, and documents per tenant", () => {
+    db.insert(schema.documentUploads)
+      .values({
+        id: randomUUID(),
+        orgId: orgA,
+        kind: "quote",
+        fileName: "alpha-quote.pdf",
+        mimeType: "application/pdf",
+        byteSize: 512,
+        sha256: "abc123",
+        storagePath: "/tmp/alpha-quote.pdf",
+        status: "extracted",
+        provider: "deterministic_pdf",
+        createdAt: now,
+        updatedAt: now,
+      })
+      .run();
+
+    const msgId = randomUUID();
+    db.insert(schema.inboundMessages)
+      .values({
+        id: msgId,
+        orgId: orgA,
+        channel: "email",
+        externalMessageId: "ext-101",
+        senderAddress: "sales@supplier.test",
+        subject: "Quotation",
+        body: "Rs 150 per pc",
+        receivedAt: now,
+      })
+      .run();
+
+    // Duplicate externalMessageId in same org + channel violates unique index
+    expect(() =>
+      db
+        .insert(schema.inboundMessages)
+        .values({
+          id: randomUUID(),
+          orgId: orgA,
+          channel: "email",
+          externalMessageId: "ext-101",
+          senderAddress: "sales@supplier.test",
+          subject: "Quotation",
+          body: "Duplicate",
+          receivedAt: now,
+        })
+        .run(),
+    ).toThrow();
+
+    db.insert(schema.notifications)
+      .values([
+        {
+          id: randomUUID(),
+          orgId: orgA,
+          recipientRole: "all",
+          kind: "inbound_message",
+          title: "Alpha alert",
+          body: "Inbound quote",
+          linkUrl: "/app/inbox",
+          entityType: "inbound_message",
+          entityId: msgId,
+          dedupeKey: "inbound:email:ext-101",
+          createdAt: now,
+        },
+        {
+          id: randomUUID(),
+          orgId: orgA,
+          recipientRole: "owner",
+          kind: "approval_needed",
+          title: "Owner approval",
+          body: "Above ceiling",
+          linkUrl: "/app/inbox",
+          entityType: "negotiation",
+          entityId: randomUUID(),
+          dedupeKey: "approval:1",
+          createdAt: now,
+        },
+      ])
+      .run();
+
+    expect(queries.getUnreadNotificationCount(orgA, "owner")).toBe(2);
+    expect(queries.getUnreadNotificationCount(orgA, "buyer")).toBe(1);
+    expect(queries.getUnreadNotificationCount(orgB, "owner")).toBe(0);
+
+    const inboxB = queries.getInboxData(orgB, "owner");
+    expect(inboxB.inboundMessages).toHaveLength(0);
+    expect(inboxB.documents).toHaveLength(0);
+    expect(inboxB.notifications).toHaveLength(0);
   });
 });

@@ -16,6 +16,7 @@ import {
   requirements,
   suppliers,
 } from "@/lib/db/schema";
+import { formatINR } from "@/lib/format";
 import { computeLandedCost } from "@/lib/money";
 import {
   buildSupplierNegotiationProfile,
@@ -23,6 +24,7 @@ import {
   evaluatePolicy,
   parseCreditDays,
 } from "@/lib/negotiation";
+import { recordNotification } from "@/lib/notifications";
 import {
   getBenchmarkObservations,
   getSupplierMetrics,
@@ -50,6 +52,7 @@ function revalidateNegotiationPaths(
   revalidatePath("/app/requirements");
   revalidatePath(`/app/requirements/${requirementId}`);
   revalidatePath(`/app/suppliers/${supplierId}`);
+  revalidatePath("/app/inbox");
 }
 
 export async function startNegotiation(
@@ -329,21 +332,34 @@ export async function recordNegotiationRound(
 
   const roundId = randomUUID();
   const now = new Date().toISOString();
-  const nextRound = negotiation.roundCount + 1;
   const resolvedCreditDays = data.creditDays ?? parseCreditDays(data.paymentTerms);
+  let txError: string | null = null;
 
   db.transaction((tx) => {
+    const latest = tx
+      .select()
+      .from(negotiations)
+      .where(
+        and(eq(negotiations.orgId, user.orgId), eq(negotiations.id, negotiation.id)),
+      )
+      .get();
+    if (!latest || latest.status !== "active") {
+      txError = "Rounds can only be recorded on an active negotiation.";
+      return;
+    }
+
+    const nextRound = latest.roundCount + 1;
     tx.insert(negotiationRounds)
       .values({
         id: roundId,
         orgId: user.orgId,
-        negotiationId: negotiation.id,
+        negotiationId: latest.id,
         roundNumber: nextRound,
         actor: data.actor,
         kind: data.kind,
         unitPricePaise: data.unitPrice,
-        gstRateBp: negotiation.currentGstRateBp,
-        gstIncluded: negotiation.currentGstIncluded,
+        gstRateBp: latest.currentGstRateBp,
+        gstIncluded: latest.currentGstIncluded,
         transportPaise: data.transport,
         packagingPaise: data.packaging,
         otherPaise: data.other,
@@ -379,7 +395,7 @@ export async function recordNegotiationRound(
         roundCount: nextRound,
         updatedAt: now,
       })
-      .where(eq(negotiations.id, negotiation.id))
+      .where(eq(negotiations.id, latest.id))
       .run();
 
     writeAudit(tx, {
@@ -387,7 +403,7 @@ export async function recordNegotiationRound(
       userId: user.id,
       action: "negotiation.round",
       entityType: "negotiation",
-      entityId: negotiation.id,
+      entityId: latest.id,
       detail: {
         roundNumber: nextRound,
         actor: data.actor,
@@ -397,6 +413,8 @@ export async function recordNegotiationRound(
       },
     });
   });
+
+  if (txError) return actionError(txError);
 
   revalidateNegotiationPaths(negotiation.requirementId, negotiation.supplierId, negotiation.id);
   redirect(`/app/negotiations/${negotiation.id}`);
@@ -618,6 +636,19 @@ export async function submitAgreement(
         .set({ status: "approved", updatedAt: now })
         .where(eq(requirements.id, requirement.id))
         .run();
+    } else if (nextStatus === "pending_approval") {
+      recordNotification(tx, {
+        orgId: user.orgId,
+        recipientRole: "owner",
+        kind: "approval_needed",
+        title: `Agreement approval needed: ${requirement.productName}`,
+        body: `Total ${formatINR(effectiveTotal)} requires owner sign-off (${decision.reason}).`,
+        linkUrl: `/app/negotiations/${resolvedNegotiationId}`,
+        entityType: "negotiation",
+        entityId: resolvedNegotiationId,
+        dedupeKey: `approval_needed:negotiation:${resolvedNegotiationId}`,
+        refreshOnConflict: true,
+      });
     }
 
     writeAudit(tx, {

@@ -36,6 +36,7 @@ outreach, with every figure recomputed from stored data.
 **Exit:** every negotiated agreement is traceable to an approved policy and an evidence trail.
 
 ## Phase 3 — Purchase Lifecycle and Memory
+**Status:** done
 - Purchase orders with status workflow and approval.
 - Deliveries, partial receipts, inspections, invoices.
 - Four-way reconciliation and discrepancy reports.
@@ -45,6 +46,7 @@ outreach, with every figure recomputed from stored data.
 **Exit:** completed transactions update supplier metrics used by the next requirement.
 
 ## Phase 4 — Extraction and Integrations
+**Status:** done
 - PDF and image quotation/invoice extraction with human confirmation.
 - Optional LLM provider for extraction and message drafting, always behind deterministic validation.
 - Email and WhatsApp Business Cloud adapters with idempotent inbound handling.
@@ -53,12 +55,20 @@ outreach, with every figure recomputed from stored data.
 **Exit:** inbound supplier documents and messages become reviewed structured records without manual retyping.
 
 ## Phase 5 — Hardening and Scale
+**Status:** done
 - PostgreSQL migration, connection pooling, backups, and restore drills.
 - Multi-user invitations, fine-grained RBAC, SSO readiness.
 - Observability, error tracking, rate limits, and security headers.
 - End-to-end tests, load tests, and deployment runbook.
 
 **Exit:** production deployment with monitored SLOs and a tested recovery path.
+
+## Post-MVP PRD completion
+
+- **Done** Workspace supplier search and evidence-backed sourcing before quote outreach (PRD §6.2, spec `008`).
+- **Done** Record buyer-initiated follow-up attempts on unanswered outreach threads (PRD §6.2, spec `009`).
+- **Done** Improve the two-color workspace and surface dated supplier delivery evidence, expected deliveries and linked supplier delay notices (PRD §6.10 and §11, spec `010`).
+- **Pending provider selection** Public supplier discovery through an approved sourcing integration (PRD §6.2).
 
 ## Explicitly Out of Scope (all phases unless re-approved)
 Autonomous payments, fully autonomous purchasing, ERP replacement, supplier marketplace, and

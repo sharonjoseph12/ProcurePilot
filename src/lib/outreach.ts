@@ -1,4 +1,4 @@
-import type { OutreachChannel, OutreachStatus } from "./db/schema";
+import type { OutreachChannel, OutreachStatus, RequirementStatus } from "./db/schema";
 
 export const OUTREACH_STATUS_LABELS: Record<OutreachStatus, string> = {
   drafted: "Drafted",
@@ -22,4 +22,13 @@ export const OUTREACH_TRANSITIONS: Record<OutreachStatus, OutreachStatus[]> = {
 
 export function nextOutreachStatuses(status: OutreachStatus): OutreachStatus[] {
   return OUTREACH_TRANSITIONS[status];
+}
+
+
+export function canRecordOutreachFollowUp(
+  status: OutreachStatus,
+  requirementStatus: RequirementStatus,
+): boolean {
+  return (status === "sent" || status === "no_response") &&
+    requirementStatus !== "closed" && requirementStatus !== "cancelled";
 }

@@ -4,6 +4,8 @@ import {
   EmptyState,
   NegotiationStatusBadge,
   PageHeader,
+  PoStatusBadge,
+  ReconciliationStatusBadge,
   Stat,
   StatusBadge,
 } from "@/components/ui";
@@ -23,21 +25,23 @@ function todayLabel(): string {
 }
 
 function actionLabel(action: string): string {
-  const [entity, verb] = action.split(".");
-  return `${(verb ?? action).replaceAll("_", " ")} ${entity ?? ""}`.trim();
+  if (action === "auth.login") return "signed in";
+  if (action === "auth.register") return "created the workspace";
+  if (action === "outreach.follow_up_recorded") return "recorded a supplier follow-up";
+  return action.replace(/[._]/g, " ");
 }
 
 export default async function DashboardPage() {
   const user = await requireUser();
   const data = getDashboard(user.orgId);
+  const canWrite = user.role !== "viewer";
 
   return (
     <div className="app-page">
       <PageHeader
-        eyebrow={todayLabel()}
         title="Overview"
-        description={`What needs attention at ${user.orgName}. Every figure comes from records in this workspace.`}
-        actions={
+        description={`${user.orgName} · ${todayLabel()}`}
+        actions={canWrite ? (
           <>
             <Link className="btn btn-ghost" href="/app/suppliers/new">
               Add supplier
@@ -46,10 +50,10 @@ export default async function DashboardPage() {
               New requirement
             </Link>
           </>
-        }
+        ) : undefined}
       />
 
-      <section className="grid-4" aria-label="Workspace summary">
+      <section className="grid-4 overview-metrics" aria-label="Workspace summary">
         <Stat
           label="Active requirements"
           value={data.activeRequirements}
@@ -65,56 +69,28 @@ export default async function DashboardPage() {
           }
         />
         <Stat
-          label="Quotes recorded"
-          value={data.quotesRecorded}
-          hint={`${data.suppliers} supplier${data.suppliers === 1 ? "" : "s"} in directory`}
+          label="Pending supplier replies"
+          value={data.awaitingReply}
+          hint={`${data.quotesRecorded} quotes recorded`}
         />
         <Stat
-          label="Awaiting reply"
-          value={data.awaitingReply}
-          hint="Outreach sent, no response"
+          label="Purchase orders"
+          value={data.activeOrders}
+          hint={
+            data.openDiscrepancies > 0 || data.delayedOrders > 0
+              ? `${data.delayedOrders} delayed · ${data.openDiscrepancies} open discrepancies`
+              : `${data.expectedDeliveries} expected deliveries`
+          }
         />
       </section>
 
-      {data.suppliers === 0 || data.recent.length === 0 ? (
-        <section
-          className={data.suppliers === 0 && data.recent.length === 0 ? "grid-2" : undefined}
-          aria-label="Start here"
-        >
-          {data.suppliers === 0 ? (
-            <div className="card">
-              <p className="eyebrow">Step one</p>
-              <h2 style={{ fontSize: "1.5rem", marginBlock: "0.35rem 0.5rem" }}>
-                Add a supplier
-              </h2>
-              <p className="meta">
-                Record who you buy from, what they supply, and how to reach them. Supplier
-                history starts with the first quote.
-              </p>
-              <div style={{ marginTop: "1rem" }}>
-                <Link className="btn btn-sm" href="/app/suppliers/new">
-                  Add supplier
-                </Link>
-              </div>
-            </div>
-          ) : null}
-          {data.recent.length === 0 ? (
-            <div className="card">
-              <p className="eyebrow">Step two</p>
-              <h2 style={{ fontSize: "1.5rem", marginBlock: "0.35rem 0.5rem" }}>
-                Describe a requirement
-              </h2>
-              <p className="meta">
-                Write it the way you would message a colleague. ProcurePilot extracts the
-                quantity, target, specifications, and deadline for you to confirm.
-              </p>
-              <div style={{ marginTop: "1rem" }}>
-                <Link className="btn btn-sm" href="/app/requirements/new">
-                  New requirement
-                </Link>
-              </div>
-            </div>
-          ) : null}
+      {canWrite && data.suppliers === 0 && data.recent.length === 0 ? (
+        <section className="overview-start" aria-labelledby="start-title">
+          <div className="stack-sm">
+            <h2 id="start-title">Start with a purchase requirement</h2>
+            <p className="meta">Describe what you need, then add suppliers as you request quotes.</p>
+          </div>
+          <Link className="link-button" href="/app/requirements/new">Describe a requirement</Link>
         </section>
       ) : null}
 
@@ -161,6 +137,79 @@ export default async function DashboardPage() {
         </section>
       ) : null}
 
+      {data.recentOrders.length > 0 ? (
+        <section className="stack">
+          <div className="spread">
+            <div className="stack-sm">
+              <h2 style={{ fontSize: "1.35rem" }}>Purchase orders &amp; reconciliation</h2>
+              <p className="meta">{data.expectedDeliveries} expected deliveries · {data.delayedOrders} delayed</p>
+            </div>
+            <Link className="link-button" href="/app/orders">
+              All orders
+            </Link>
+          </div>
+          <div className="table-wrap">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>PO</th>
+                  <th>Supplier</th>
+                  <th>Total</th>
+                  <th>Promised</th>
+                  <th>Status</th>
+                  <th>Reconciliation</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.recentOrders.map((po) => (
+                  <tr key={po.id}>
+                    <td>
+                      <Link className="link" href={`/app/orders/${po.id}`}>
+                        {po.poNumber}
+                      </Link>
+                    </td>
+                    <td>{po.supplierName}</td>
+                    <td className="num">{formatINR(po.totalPaise)}</td>
+                    <td className="num">{formatDate(po.promisedDeliveryDate)}</td>
+                    <td>
+                      <PoStatusBadge status={po.status} />
+                    </td>
+                    <td>
+                      {po.reconciliationStatus ? (
+                        <ReconciliationStatusBadge status={po.reconciliationStatus} />
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      ) : null}
+
+      {data.supplierPerformance.length > 0 ? (
+        <section className="stack">
+          <div className="spread">
+            <h2 style={{ fontSize: "1.35rem" }}>Supplier delivery performance</h2>
+            <Link className="link-button" href="/app/suppliers">Supplier directory</Link>
+          </div>
+          <ul className="overview-performance">
+            {data.supplierPerformance.map((supplier) => (
+              <li key={supplier.id}>
+                <Link className="link" href={`/app/suppliers/${supplier.id}`}>{supplier.name}</Link>
+                <strong className="num">{supplier.onTime} of {supplier.measured} on time</strong>
+                <span className="meta">
+                  {formatDate(supplier.firstDelivery)}
+                  {supplier.firstDelivery !== supplier.lastDelivery ? ` to ${formatDate(supplier.lastDelivery)}` : ""}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+
       <section className="grid-2" style={{ alignItems: "start" }}>
         <div className="stack">
           <div className="spread">
@@ -172,45 +221,26 @@ export default async function DashboardPage() {
           {data.recent.length === 0 ? (
             <EmptyState
               title="No active requirements"
-              description="Create a requirement to start comparing supplier quotes."
-              action={
-                <Link className="btn btn-sm" href="/app/requirements/new">
-                  New requirement
-                </Link>
-              }
+              description="Open requirements will appear here."
             />
           ) : (
-            <div className="table-wrap">
-              <table className="table table-compact">
-                <thead>
-                  <tr>
-                    <th>Requirement</th>
-                    <th>Delivery</th>
-                    <th>Quotes</th>
-                    <th>Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.recent.map((requirement) => (
-                    <tr key={requirement.id}>
-                      <td>
-                        <Link className="link" href={`/app/requirements/${requirement.id}`}>
-                          {requirement.title}
-                        </Link>
-                        <div className="meta">
-                          {requirement.quantity.toLocaleString("en-IN")} {requirement.unit}
-                        </div>
-                      </td>
-                      <td className="num">{formatDate(requirement.deliveryBy)}</td>
-                      <td className="num">{requirement.quoteCount}</td>
-                      <td>
-                        <StatusBadge status={requirement.status} />
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <ul className="overview-requirements">
+              {data.recent.map((requirement) => (
+                <li key={requirement.id}>
+                  <div className="spread">
+                    <Link className="link" href={`/app/requirements/${requirement.id}`}>
+                      {requirement.title}
+                    </Link>
+                    <StatusBadge status={requirement.status} />
+                  </div>
+                  <p className="meta">
+                    {requirement.quantity.toLocaleString("en-IN")} {requirement.unit}
+                    {" · "}{requirement.quoteCount} {requirement.quoteCount === 1 ? "quote" : "quotes"}
+                    {requirement.deliveryBy ? ` · Due ${formatDate(requirement.deliveryBy)}` : ""}
+                  </p>
+                </li>
+              ))}
+            </ul>
           )}
         </div>
 
@@ -224,7 +254,7 @@ export default async function DashboardPage() {
           {data.activity.length === 0 ? (
             <EmptyState
               title="No activity yet"
-              description="Creating a supplier or requirement writes the first audit entry."
+              description="Workspace activity will appear here."
             />
           ) : (
             <div className="card card-tight">
@@ -235,7 +265,6 @@ export default async function DashboardPage() {
                     <span>
                       <strong style={{ fontWeight: 600 }}>{entry.userName}</strong>{" "}
                       {actionLabel(entry.action)}
-                      <span className="meta"> · {entry.entityType}</span>
                     </span>
                   </div>
                 ))}

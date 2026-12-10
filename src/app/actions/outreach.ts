@@ -5,12 +5,13 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { and, eq } from "drizzle-orm";
 import { getDb } from "@/lib/db";
-import { outreach, requirements, suppliers } from "@/lib/db/schema";
-import { OUTREACH_TRANSITIONS } from "@/lib/outreach";
+import { outreach, outreachFollowUps, requirements, suppliers } from "@/lib/db/schema";
+import { canRecordOutreachFollowUp, OUTREACH_TRANSITIONS } from "@/lib/outreach";
 import { generateOutreachMessage } from "@/lib/quote-parser";
 import { requireUser } from "@/lib/session";
 import {
   outreachDraftSchema,
+  outreachFollowUpSchema,
   outreachUpdateSchema,
   parseForm,
 } from "@/lib/validation";
@@ -79,11 +80,26 @@ export async function draftOutreach(
     );
   }
 
+  const now = new Date().toISOString();
   if (existing) {
-    db.update(outreach)
-      .set({ channel: data.channel, message })
-      .where(and(eq(outreach.orgId, user.orgId), eq(outreach.id, existing.id)))
-      .run();
+    db.transaction((tx) => {
+      tx.update(outreach)
+        .set({ channel: data.channel, message })
+        .where(and(eq(outreach.orgId, user.orgId), eq(outreach.id, existing.id)))
+        .run();
+      writeAudit(tx, {
+        orgId: user.orgId,
+        userId: user.id,
+        action: "outreach.redraft",
+        entityType: "outreach",
+        entityId: existing.id,
+        detail: {
+          requirementId: data.requirementId,
+          supplierId: data.supplierId,
+          channel: data.channel,
+        },
+      });
+    });
   } else {
     const id = randomUUID();
     db.transaction((tx) => {
@@ -96,7 +112,7 @@ export async function draftOutreach(
           channel: data.channel,
           message,
           status: "drafted",
-          createdAt: new Date().toISOString(),
+          createdAt: now,
         })
         .run();
       writeAudit(tx, {
@@ -171,4 +187,77 @@ export async function updateOutreach(
   revalidatePath(`/app/requirements/${existing.requirementId}`);
   revalidatePath(`/app/suppliers/${existing.supplierId}`);
   redirect(`/app/requirements/${existing.requirementId}`);
+}
+
+
+export async function recordOutreachFollowUp(
+  _previous: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const user = await requireUser();
+  if (user.role === "viewer") return actionError("Viewers cannot record follow-ups.");
+
+  const parsed = parseForm(outreachFollowUpSchema, formData);
+  if (!parsed.ok) return parsed;
+  const { outreachId, submissionId, channel, notes } = parsed.data;
+
+  const result = getDb().transaction((tx) => {
+    const thread = tx
+      .select({
+        status: outreach.status,
+        requirementId: requirements.id,
+        requirementStatus: requirements.status,
+      })
+      .from(outreach)
+      .innerJoin(requirements, and(
+        eq(requirements.id, outreach.requirementId),
+        eq(requirements.orgId, user.orgId),
+      ))
+      .where(and(eq(outreach.orgId, user.orgId), eq(outreach.id, outreachId)))
+      .get();
+    if (!thread) return { error: "Outreach record not found." };
+
+    const existing = tx.select({ id: outreachFollowUps.id })
+      .from(outreachFollowUps)
+      .where(and(
+        eq(outreachFollowUps.orgId, user.orgId),
+        eq(outreachFollowUps.outreachId, outreachId),
+        eq(outreachFollowUps.id, submissionId),
+      ))
+      .get();
+    if (existing) return { requirementId: thread.requirementId };
+
+    if (!canRecordOutreachFollowUp(thread.status, thread.requirementStatus)) {
+      return { error: "Open an unanswered outreach thread to record a follow-up." };
+    }
+
+    const insert = tx.insert(outreachFollowUps)
+      .values({
+        id: submissionId,
+        orgId: user.orgId,
+        outreachId,
+        channel,
+        notes,
+        recordedBy: user.id,
+        createdAt: new Date().toISOString(),
+      })
+      .onConflictDoNothing({ target: outreachFollowUps.id })
+      .run();
+    if (insert.changes === 0) return { error: "Refresh the thread and try again." };
+
+    writeAudit(tx, {
+      orgId: user.orgId,
+      userId: user.id,
+      action: "outreach.follow_up_recorded",
+      entityType: "outreach",
+      entityId: outreachId,
+      detail: { followUpId: submissionId, channel },
+    });
+    return { requirementId: thread.requirementId };
+  }, { behavior: "immediate" });
+  if (result.error !== undefined) return actionError(result.error);
+
+  const url = `/app/requirements/${result.requirementId}`;
+  revalidatePath(url);
+  redirect(`${url}?outreach=${encodeURIComponent(outreachId)}#supplier-outreach`);
 }

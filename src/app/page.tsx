@@ -7,115 +7,42 @@ export default async function LandingPage() {
   if (await getSessionUser()) redirect("/app");
 
   return (
-    <main id="main">
-      <div className="shell">
-        <header className="landing-nav">
-          <Logo />
+    <main id="main" className="shell" tabIndex={-1}>
+      <header className="landing-nav">
+        <Logo />
+        <Link className="btn btn-ghost btn-sm" href="/login">Sign in</Link>
+      </header>
+
+      <section className="hero">
+        <div className="stack hero-copy">
+          <h1 className="display">Procurement that remembers.</h1>
+          <p className="lede">
+            One buying workspace for Indian businesses. Compare landed costs, follow up with
+            suppliers, and keep a record of the terms that worked.
+          </p>
           <div className="row">
-            <Link className="link-button" href="/login">
-              Sign in
-            </Link>
-            <Link className="btn btn-sm" href="/register">
-              Create account
-            </Link>
+            <Link className="btn" href="/register">Start your workspace</Link>
           </div>
-        </header>
+        </div>
 
-        <section className="hero">
-          <div className="stack" style={{ gap: "1.4rem" }}>
-            <p className="eyebrow">Procurement intelligence for Indian MSMEs</p>
-            <h1 className="display">Procurement that remembers.</h1>
-            <p className="lede">
-              Describe what you need. Compare supplier quotes on the number that matters —
-              landed cost. Keep every quote, term, and outcome as evidence for the next
-              purchase.
-            </p>
-            <div className="row">
-              <Link className="btn" href="/register">
-                Start your workspace
-              </Link>
-              <Link className="btn btn-ghost" href="/login">
-                Sign in
-              </Link>
+        <aside className="hero-aside" aria-labelledby="workflow-heading">
+          <h2 id="workflow-heading">From requirement to receipt</h2>
+          <dl className="hero-workflow">
+            <div>
+              <dt>Capture the need</dt>
+              <dd>Describe a purchase, then review the quantity, specifications, and delivery date.</dd>
             </div>
-            <p className="hint">
-              Built for the way MSMEs actually buy: messages, calls, PDFs, and a
-              spreadsheet that never quite adds up.
-            </p>
-          </div>
-
-          <aside className="hero-aside">
-            <p className="eyebrow">What the workspace does</p>
-            <div className="stack-sm">
-              <p>
-                <strong>Capture the need.</strong> Type or dictate a requirement. Review
-                the quantity, target price, specifications, and delivery date before saving.
-              </p>
-              <p>
-                <strong>Compare the real cost.</strong> Unit price, GST treatment, freight,
-                packaging, and other charges become one landed unit cost.
-              </p>
-              <p>
-                <strong>Build price memory.</strong> Every quote becomes evidence. See a
-                typical range for your own purchases, with sample size and confidence.
-              </p>
+            <div>
+              <dt>Compare supplier quotes</dt>
+              <dd>See unit price, GST, freight, and payment terms alongside landed cost.</dd>
             </div>
-          </aside>
-        </section>
-
-        <hr className="rule" />
-
-        <section aria-labelledby="principles">
-          <div style={{ paddingBlock: "1.5rem" }}>
-            <p className="eyebrow" id="principles">
-              Three principles
-            </p>
-          </div>
-          <div className="principle">
-            <span className="principle-index">01</span>
-            <div className="stack-sm">
-              <h2 style={{ fontSize: "1.5rem" }}>Remember every purchase</h2>
-              <p className="meta">
-                Quotes, terms, supplier responses, and the final landed cost stay linked to
-                the requirement. Nothing is reconstructed from memory.
-              </p>
+            <div>
+              <dt>Keep the evidence</dt>
+              <dd>Use past prices and recorded delivery and quality outcomes on the next purchase.</dd>
             </div>
-          </div>
-          <div className="principle">
-            <span className="principle-index">02</span>
-            <div className="stack-sm">
-              <h2 style={{ fontSize: "1.5rem" }}>Compare beyond the sticker price</h2>
-              <p className="meta">
-                A lower quote is not always a lower cost. GST treatment, freight,
-                packaging, MOQ, and payment terms are explicit in every comparison.
-              </p>
-            </div>
-          </div>
-          <div className="principle">
-            <span className="principle-index">03</span>
-            <div className="stack-sm">
-              <h2 style={{ fontSize: "1.5rem" }}>Show the evidence</h2>
-              <p className="meta">
-                Price ranges disclose how many observations they use. Missing delivery and
-                quality history is labelled as not yet measured, never guessed.
-              </p>
-            </div>
-          </div>
-        </section>
-
-        <footer className="footer">
-          <span>ProcurePilot · INR · Asia/Kolkata</span>
-          <span>
-            <Link className="link" href="/login">
-              Sign in
-            </Link>
-            {" · "}
-            <Link className="link" href="/register">
-              Create account
-            </Link>
-          </span>
-        </footer>
-      </div>
+          </dl>
+        </aside>
+      </section>
     </main>
   );
 }

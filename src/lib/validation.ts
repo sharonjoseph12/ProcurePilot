@@ -161,6 +161,13 @@ export const outreachDraftSchema = z.object({
   channel: z.enum(["whatsapp", "email", "phone"]),
 });
 
+export const outreachFollowUpSchema = z.object({
+  outreachId: z.string().min(1),
+  submissionId: z.uuid(),
+  channel: outreachDraftSchema.shape.channel,
+  notes: optionalText(500),
+});
+
 export const outreachUpdateSchema = z.object({
   id: z.string().min(1),
   message: z.string().trim().min(1, "Message cannot be empty").max(4000),
@@ -249,6 +256,113 @@ export const reopenNegotiationSchema = z.object({
   outcomeNote: optionalText(500),
 });
 
+const requiredDate = (label: string) =>
+  z
+    .string()
+    .trim()
+    .min(1, `Enter the ${label}`)
+    .max(10)
+    .refine(
+      (value) =>
+        /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+        !Number.isNaN(new Date(`${value}T12:00:00Z`).getTime()),
+      `Enter a valid ${label}`,
+    );
+
+export const createPurchaseOrderSchema = z.object({
+  negotiationId: z.string().min(1),
+  promisedDeliveryDate: optionalDate,
+  deliveryLocation: optionalText(120),
+  notes: optionalText(1000),
+});
+
+export const updatePurchaseOrderSchema = z.object({
+  poId: z.string().min(1),
+  promisedDeliveryDate: optionalDate,
+  deliveryLocation: optionalText(120),
+  notes: optionalText(1000),
+});
+
+export const poActionSchema = z.object({
+  poId: z.string().min(1),
+  action: z.enum(["issue", "approve", "acknowledge", "complete", "cancel"]),
+});
+
+export const deliverySchema = z.object({
+  poId: z.string().min(1),
+  receivedQuantity: optionalNonNegativeInteger("received quantity").transform((v) => v ?? 0),
+  actualDeliveryDate: requiredDate("delivery date"),
+  delayReported: z.preprocess(
+    (value) => value === "on" || value === "true" || value === true,
+    z.boolean(),
+  ),
+  revisedDeliveryDate: optionalDate,
+  notes: optionalText(500),
+});
+
+export const inspectionSchema = z
+  .object({
+    poId: z.string().min(1),
+    deliveryId: z.string().trim().max(80).default(""),
+    inspectedQuantity: quantityField,
+    acceptedQuantity: optionalNonNegativeInteger("accepted quantity").transform((v) => v ?? 0),
+    defectiveQuantity: optionalNonNegativeInteger("defective quantity").transform((v) => v ?? 0),
+    defectNotes: optionalText(500),
+    inspectorName: optionalText(80),
+    inspectedAt: requiredDate("inspection date"),
+  })
+  .refine(
+    (data) => data.acceptedQuantity + data.defectiveQuantity <= data.inspectedQuantity,
+    {
+      message: "Accepted plus defective units cannot exceed inspected quantity",
+      path: ["defectiveQuantity"],
+    },
+  );
+
+export const invoiceSchema = z.object({
+  poId: z.string().min(1),
+  invoiceNumber: z
+    .string()
+    .trim()
+    .min(1, "Enter the invoice number")
+    .max(60)
+    .transform((v) => v.toUpperCase()),
+  invoiceDate: requiredDate("invoice date"),
+  invoicedQuantity: quantityField,
+  invoicedUnitPrice: requiredMoney("invoiced unit price"),
+  invoicedTax: nonNegativeMoney("tax amount"),
+  invoicedExtras: nonNegativeMoney("additional charges"),
+  notes: optionalText(500),
+});
+
+export const reconcileResolveSchema = z.object({
+  poId: z.string().min(1),
+  resolutionNote: z.string().trim().min(3, "Enter a resolution note").max(500),
+});
+
+export const webhookConfigSchema = z.object({
+  whatsappPhoneId: optionalText(80),
+  inboundEmail: emailField.default(""),
+  rotateToken: z.preprocess(
+    (value) => value === "on" || value === "true" || value === true,
+    z.boolean(),
+  ),
+});
+
+export const sendChannelMessageSchema = z.object({
+  entityType: z.enum(["outreach", "negotiation_round"]),
+  entityId: z.string().min(1),
+  channel: z.enum(["whatsapp", "email"]),
+});
+
+export const inboundConfirmQuoteSchema = quoteSchema.extend({
+  inboundId: z.string().min(1),
+});
+
+export const notificationReadSchema = z.object({
+  id: z.string().min(1),
+});
+
 export const changePasswordSchema = z
   .object({
     currentPassword: z.string().min(1, "Enter your current password").max(200),
@@ -259,6 +373,68 @@ export const changePasswordSchema = z
     message: "Passwords do not match",
     path: ["confirmPassword"],
   });
+
+export const inviteMemberSchema = z.object({
+  email: z.email("Enter a valid work email").max(254).transform((v) => v.trim().toLowerCase()),
+  role: z.enum(["owner", "buyer", "viewer"]),
+});
+
+export const acceptInviteSchema = z
+  .object({
+    token: z.string().trim().min(16, "Invalid invitation link").max(200),
+    name: z.string().trim().min(2, "Enter your name").max(80),
+    password: z.string().min(10, "Use at least 10 characters").max(200),
+    confirmPassword: z.string().min(1, "Confirm your password"),
+  })
+  .refine((data) => data.password === data.confirmPassword, {
+    message: "Passwords do not match",
+    path: ["confirmPassword"],
+  });
+
+export const updateMemberRoleSchema = z.object({
+  userId: z.string().min(1),
+  role: z.enum(["owner", "buyer", "viewer"]),
+});
+
+export const toggleMemberStatusSchema = z.object({
+  userId: z.string().min(1),
+  action: z.enum(["disable", "enable"]),
+});
+
+export const ssoConfigSchema = z
+  .object({
+    ssoDomain: z
+      .string()
+      .trim()
+      .toLowerCase()
+      .max(120)
+      .default("")
+      .refine(
+        (v) => v === "" || /^[a-z0-9.-]+\.[a-z]{2,}$/.test(v),
+        "Enter a valid verified domain (e.g. acme.in)",
+      ),
+    ssoProvider: z.enum(["", "oidc"]).default(""),
+    ssoIssuerUrl: z
+      .string()
+      .trim()
+      .max(300)
+      .default("")
+      .refine(
+        (v) => v === "" || /^https:\/\/[^\s/$.?#].[^\s]*$/i.test(v),
+        "OIDC issuer URL must start with https://",
+      ),
+    ssoEnabled: z.preprocess(
+      (value) => value === "on" || value === "true" || value === true,
+      z.boolean(),
+    ),
+  })
+  .refine(
+    (d) => !d.ssoEnabled || (d.ssoDomain !== "" && d.ssoProvider === "oidc" && d.ssoIssuerUrl !== ""),
+    {
+      message: "Domain, OIDC provider, and HTTPS issuer URL are required to enable SSO metadata.",
+      path: ["ssoIssuerUrl"],
+    },
+  );
 
 export type FormResult<T> =
   | { ok: true; data: T }

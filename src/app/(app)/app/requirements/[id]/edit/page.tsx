@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { updateRequirement } from "@/app/actions/requirements";
 import { RequirementComposer } from "@/components/requirement-composer";
 import { Card, PageHeader } from "@/components/ui";
@@ -18,6 +18,7 @@ export default async function EditRequirementPage({
   const { id } = await params;
   const requirement = getRequirement(user.orgId, id);
   if (!requirement) notFound();
+  if (user.role === "viewer") redirect(`/app/requirements/${requirement.id}`);
 
   return (
     <div className="app-page">

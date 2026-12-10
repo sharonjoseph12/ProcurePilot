@@ -1,12 +1,16 @@
+import { randomUUID } from "node:crypto";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { startNegotiation, submitAgreement } from "@/app/actions/negotiations";
-import { draftOutreach, updateOutreach } from "@/app/actions/outreach";
+import { sendChannelMessage } from "@/app/actions/integrations";
+import { createPurchaseOrder } from "@/app/actions/orders";
+import { draftOutreach, recordOutreachFollowUp, updateOutreach } from "@/app/actions/outreach";
 import { createQuote } from "@/app/actions/quotes";
 import { setRequirementStatus } from "@/app/actions/requirements";
 import { ActionForm } from "@/components/action-form";
 import { CopyButton } from "@/components/copy-button";
+import { OutreachSupplierField } from "@/components/outreach-supplier-field";
 import { QuoteComposer } from "@/components/quote-composer";
 import { SupplierEvaluator } from "@/components/supplier-evaluator";
 import {
@@ -23,22 +27,30 @@ import {
   StatusBadge,
 } from "@/components/ui";
 import { classifyQuote, computeBenchmark } from "@/lib/benchmark";
+import { getChannelStatus } from "@/lib/channels";
 import type { RequirementStatus } from "@/lib/db/schema";
 import { formatDate, formatDateTime, formatINR } from "@/lib/format";
+import { getLlmStatus } from "@/lib/llm";
 import { parseCreditDays, type SupplierCandidate } from "@/lib/negotiation";
 import {
   getBenchmarkObservations,
   getNegotiationsForRequirement,
   getOutreachForRequirement,
+  getOutreachFollowUpsForRequirement,
+  getPurchaseOrderByNegotiation,
   getQuotesForRequirement,
   getRequirement,
+  getSourcingOrderHistory,
   getSupplierMetrics,
   getSupplierNegotiationHistory,
+  getSupplierVerifiedMetrics,
   getSuppliers,
 } from "@/lib/queries";
 import { requireUser } from "@/lib/session";
+import { findSourcingSuppliers } from "@/lib/supplier-sourcing";
 import { nextStatuses, REQUIREMENT_STATUS_LABELS } from "@/lib/status";
 import {
+  canRecordOutreachFollowUp,
   nextOutreachStatuses,
   OUTREACH_CHANNEL_LABELS,
   OUTREACH_STATUS_LABELS,
@@ -71,8 +83,10 @@ function gstLabel(rateBp: number): string {
 
 export default async function RequirementPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams: Promise<{ supplier?: string | string[]; outreach?: string | string[] }>;
 }) {
   const user = await requireUser();
   const { id } = await params;
@@ -90,14 +104,50 @@ export default async function RequirementPage({
   const settledOrPending = requirementNegotiations.find(
     (item) => item.status === "agreed" || item.status === "pending_approval",
   );
+  const existingPo =
+    settledOrPending?.status === "agreed"
+      ? getPurchaseOrderByNegotiation(user.orgId, settledOrPending.id)
+      : undefined;
   const outreachRows = getOutreachForRequirement(user.orgId, requirement.id);
+  const followUpsByThread = Map.groupBy(
+    getOutreachFollowUpsForRequirement(user.orgId, requirement.id),
+    (attempt) => attempt.outreachId,
+  );
   const suppliers = getSuppliers(user.orgId);
   const contacted = new Set(outreachRows.map((row) => row.supplierId));
-  const availableSuppliers = suppliers.filter((supplier) => !contacted.has(supplier.id));
+  const { supplier, outreach: openOutreach } = await searchParams;
+  const supplierSearch = typeof supplier === "string" ? supplier.trim().slice(0, 120) : "";
+  const sourcingUrl = `/app/requirements/${requirement.id}#supplier-outreach`;
+  const hasAvailableSuppliers = suppliers.some((item) => !contacted.has(item.id));
+  const availableSuppliers = user.role === "viewer" || !hasAvailableSuppliers
+    ? []
+    : findSourcingSuppliers(
+        suppliers,
+        getSourcingOrderHistory(user.orgId, requirement.productKey),
+        contacted,
+        requirement.productName,
+        supplierSearch,
+      ).map(({ id, name, city, state, matchingCategory, orderHistory }) => {
+        const evidence = [];
+        if (orderHistory) {
+          const { count, firstIssuedAt, lastIssuedAt } = orderHistory;
+          const first = formatDate(firstIssuedAt);
+          const last = formatDate(lastIssuedAt);
+          const dates = first === last ? first : `${first} to ${last}`;
+          evidence.push(`${count} prior ${count === 1 ? "order" : "orders"} for this product, issued ${dates}`);
+        }
+        if (matchingCategory) evidence.push(`Recorded category: ${matchingCategory}`);
+        if (!evidence.length) evidence.push("No prior orders or matching categories on record");
+        const location = [city, state].filter(Boolean).join(", ");
+        if (location) evidence.push(location);
+        return { id, name, evidence: evidence.join(" · ") };
+      });
   const benchmark = computeBenchmark(
     getBenchmarkObservations(user.orgId, requirement.productKey),
   );
   const showPositions = benchmark !== null && benchmark.confidence !== "insufficient";
+  const channelStatus = getChannelStatus();
+  const llmStatus = getLlmStatus();
   const canWrite = user.role !== "viewer";
   const requirementOpen =
     requirement.status !== "approved" &&
@@ -107,6 +157,7 @@ export default async function RequirementPage({
   const candidates: SupplierCandidate[] = quotes.map((quote) => {
     const neg = negByQuote.get(quote.id) ?? null;
     const metrics = getSupplierMetrics(user.orgId, quote.supplierId);
+    const verified = getSupplierVerifiedMetrics(user.orgId, quote.supplierId);
     const { pastRecords } = getSupplierNegotiationHistory(user.orgId, quote.supplierId);
     const paymentTerms = neg ? neg.currentPaymentTerms : quote.paymentTerms;
     return {
@@ -126,6 +177,10 @@ export default async function RequirementPage({
       roundCount: neg?.roundCount ?? 0,
       responseRate: metrics.responseRate,
       agreedNegotiationCount: pastRecords.filter((r) => r.status === "agreed").length,
+      measuredDeliveries: verified.measuredDeliveries,
+      onTimeDeliveryRate: verified.onTimeDeliveryRate,
+      inspectedUnits: verified.inspectedUnits,
+      defectRateBp: verified.defectRateBp,
     };
   });
 
@@ -143,7 +198,7 @@ export default async function RequirementPage({
         description={`${requirement.productName} · ${requirement.quantity.toLocaleString("en-IN")} ${requirement.unit}${
           requirement.specs ? ` · ${requirement.specs}` : ""
         }`}
-        actions={
+        actions={canWrite ? (
           <>
             <Link className="btn btn-ghost" href={`/app/requirements/${requirement.id}/edit`}>
               Edit
@@ -164,7 +219,7 @@ export default async function RequirementPage({
               </ActionForm>
             ))}
           </>
-        }
+        ) : undefined}
       />
 
       <Card className="card-tight">
@@ -204,14 +259,36 @@ export default async function RequirementPage({
                   : `Submitted for owner approval at ${formatINR(settledOrPending.currentLandedUnitPaise)}/${requirement.unit} (${formatINR(settledOrPending.currentLandedTotalPaise)} total).`}
               </p>
             </div>
-            <Link
-              className="btn btn-sm"
-              href={`/app/negotiations/${settledOrPending.id}`}
-            >
-              {settledOrPending.status === "pending_approval"
-                ? "Review approval"
-                : "View agreement"}
-            </Link>
+            <div className="row">
+              <Link
+                className="btn btn-ghost btn-sm"
+                href={`/app/negotiations/${settledOrPending.id}`}
+              >
+                {settledOrPending.status === "pending_approval"
+                  ? "Review approval"
+                  : "View agreement"}
+              </Link>
+              {settledOrPending.status === "agreed" ? (
+                existingPo ? (
+                  <Link className="btn btn-sm" href={`/app/orders/${existingPo.id}`}>
+                    Open {existingPo.poNumber}
+                  </Link>
+                ) : canWrite ? (
+                  <ActionForm
+                    action={createPurchaseOrder}
+                    submitLabel="Generate purchase order"
+                    submitClassName="btn btn-sm"
+                    inline
+                  >
+                    <input
+                      type="hidden"
+                      name="negotiationId"
+                      value={settledOrPending.id}
+                    />
+                  </ActionForm>
+                ) : null
+              ) : null}
+            </div>
           </div>
         </section>
       ) : null}
@@ -453,7 +530,7 @@ export default async function RequirementPage({
           </>
         )}
 
-        {suppliers.length === 0 ? (
+        {canWrite && (suppliers.length === 0 ? (
           <EmptyState
             title="Add a supplier first"
             description="Quotes belong to a supplier. Add one to start recording offers."
@@ -475,9 +552,11 @@ export default async function RequirementPage({
                 id: supplier.id,
                 name: supplier.name,
               }))}
+              llmConfigured={llmStatus.configured}
+              llmProvider={llmStatus.provider}
             />
           </details>
-        )}
+        ))}
       </section>
 
       {quotes.length > 0 ? (
@@ -492,12 +571,12 @@ export default async function RequirementPage({
         title="Supplier outreach"
         description="Draft a specific message, copy it into your channel, then record what happened. Nothing is sent automatically."
       >
-        <div className="stack">
+        <div className="stack" id="supplier-outreach">
           {outreachRows.length === 0 ? (
             <p className="meta">No supplier has been contacted for this requirement yet.</p>
           ) : (
             outreachRows.map((row) => (
-              <details className="disclosure" key={row.id}>
+              <details className="disclosure" key={row.id} open={openOutreach === row.id || undefined}>
                 <summary>
                   <span>
                     {row.supplierName}{" "}
@@ -518,98 +597,187 @@ export default async function RequirementPage({
                   </span>
                 </summary>
                 <div className="stack-sm">
-                  <div className="row">
+                  <div className="row" style={{ flexWrap: "wrap" }}>
                     <CopyButton text={row.message} />
+                    {canWrite && row.channel === "whatsapp" ? (
+                      channelStatus.whatsapp.configured ? (
+                        <ActionForm
+                          action={sendChannelMessage}
+                          submitLabel="Send via WhatsApp"
+                          submitClassName="btn btn-ghost btn-sm"
+                          inline
+                        >
+                          <input type="hidden" name="entityType" value="outreach" />
+                          <input type="hidden" name="entityId" value={row.id} />
+                          <input type="hidden" name="channel" value="whatsapp" />
+                        </ActionForm>
+                      ) : (
+                        <span className="hint" style={{ margin: 0 }}>
+                          WhatsApp Cloud send unavailable until env credentials are configured.
+                        </span>
+                      )
+                    ) : null}
+                    {canWrite && row.channel === "email" ? (
+                      channelStatus.email.configured ? (
+                        <ActionForm
+                          action={sendChannelMessage}
+                          submitLabel="Send via Email"
+                          submitClassName="btn btn-ghost btn-sm"
+                          inline
+                        >
+                          <input type="hidden" name="entityType" value="outreach" />
+                          <input type="hidden" name="entityId" value={row.id} />
+                          <input type="hidden" name="channel" value="email" />
+                        </ActionForm>
+                      ) : (
+                        <span className="hint" style={{ margin: 0 }}>
+                          Email send unavailable until Resend credentials are configured.
+                        </span>
+                      )
+                    ) : null}
                     <span className="meta">
                       Sent {formatDateTime(row.sentAt)} · Responded{" "}
                       {formatDateTime(row.respondedAt)}
                     </span>
                   </div>
-                  <ActionForm action={updateOutreach} submitLabel="Save status">
-                    <input type="hidden" name="id" value={row.id} />
-                    <Field label="Message" htmlFor={`message-${row.id}`}>
-                      <textarea
-                        className="textarea"
-                        id={`message-${row.id}`}
-                        name="message"
-                        defaultValue={row.message}
-                        readOnly={row.status !== "drafted"}
-                        rows={5}
-                      />
-                    </Field>
-                    <Field
-                      label="Status"
-                      htmlFor={`status-${row.id}`}
-                      hint={
-                        row.status === "drafted"
-                          ? "Mark sent after you copy the message into your channel."
-                          : "Messages are locked after sending to preserve the evidence trail."
-                      }
-                    >
-                      <select
-                        className="select"
-                        id={`status-${row.id}`}
-                        name="status"
-                        defaultValue={row.status}
+                  {canWrite ? (
+                    <ActionForm action={updateOutreach} submitLabel="Save status">
+                      <input type="hidden" name="id" value={row.id} />
+                      <Field label="Message" htmlFor={`message-${row.id}`}>
+                        <textarea
+                          className="textarea"
+                          id={`message-${row.id}`}
+                          name="message"
+                          defaultValue={row.message}
+                          readOnly={row.status !== "drafted"}
+                          rows={5}
+                        />
+                      </Field>
+                      <Field
+                        label="Status"
+                        htmlFor={`status-${row.id}`}
+                        hint={
+                          row.status === "drafted"
+                            ? "Mark sent after you copy the message into your channel."
+                            : "Messages are locked after sending to preserve the evidence trail."
+                        }
                       >
-                        {nextOutreachStatuses(row.status).map((status) => (
-                          <option key={status} value={status}>
-                            {OUTREACH_STATUS_LABELS[status]}
-                          </option>
+                        <select
+                          className="select"
+                          id={`status-${row.id}`}
+                          name="status"
+                          defaultValue={row.status}
+                        >
+                          {nextOutreachStatuses(row.status).map((status) => (
+                            <option key={status} value={status}>
+                              {OUTREACH_STATUS_LABELS[status]}
+                            </option>
+                          ))}
+                        </select>
+                      </Field>
+                    </ActionForm>
+                  ) : (
+                    <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{row.message}</p>
+                  )}
+                  {followUpsByThread.has(row.id) ? (
+                    <section className="stack-sm" aria-labelledby={`follow-ups-${row.id}`}>
+                      <h3 id={`follow-ups-${row.id}`}>Follow-up history</h3>
+                      <ol className="stack-sm">
+                        {followUpsByThread.get(row.id)?.map((attempt) => (
+                          <li key={attempt.id}>
+                            <strong>{OUTREACH_CHANNEL_LABELS[attempt.channel]}</strong>
+                            <div className="meta">
+                              Recorded by {attempt.recorderName} · {formatDateTime(attempt.createdAt)}
+                            </div>
+                            {attempt.notes ? (
+                              <p style={{ overflowWrap: "anywhere", whiteSpace: "pre-wrap" }}>{attempt.notes}</p>
+                            ) : null}
+                          </li>
                         ))}
-                      </select>
-                    </Field>
-                  </ActionForm>
+                      </ol>
+                    </section>
+                  ) : null}
+                  {canWrite && canRecordOutreachFollowUp(row.status, requirement.status) ? (
+                    <details className="disclosure">
+                      <summary>Log a follow-up</summary>
+                      <ActionForm action={recordOutreachFollowUp} submitLabel="Record follow-up" className="stack-sm">
+                        <input type="hidden" name="outreachId" value={row.id} />
+                        <input type="hidden" name="submissionId" value={randomUUID()} />
+                        <p className="meta">Record a call or message you’ve already made.</p>
+                        <Field label="Contact channel" htmlFor={`follow-up-channel-${row.id}`} required>
+                          <select
+                            id={`follow-up-channel-${row.id}`}
+                            name="channel"
+                            className="select"
+                            defaultValue={row.channel}
+                            required
+                          >
+                            {Object.entries(OUTREACH_CHANNEL_LABELS).map(([channel, label]) => (
+                              <option key={channel} value={channel}>{label}</option>
+                            ))}
+                          </select>
+                        </Field>
+                        <Field label="Notes (optional)" htmlFor={`follow-up-notes-${row.id}`}>
+                          <textarea id={`follow-up-notes-${row.id}`} name="notes" className="textarea" rows={3} maxLength={500} />
+                        </Field>
+                      </ActionForm>
+                    </details>
+                  ) : null}
                 </div>
               </details>
             ))
           )}
 
-          {suppliers.length === 0 ? (
+          {canWrite && (suppliers.length === 0 ? (
             <p className="meta">
               Add a supplier to draft outreach.{" "}
               <Link className="link" href="/app/suppliers/new">
                 Add supplier
               </Link>
             </p>
-          ) : availableSuppliers.length === 0 ? (
+          ) : !hasAvailableSuppliers ? (
             <p className="meta">
               Every supplier in your directory already has an outreach thread for this
               requirement.
             </p>
           ) : (
-            <div className="card card-tight" style={{ background: "var(--wash)" }}>
-              <p className="eyebrow" style={{ marginBottom: "0.6rem" }}>
-                Draft new outreach
-              </p>
-              <ActionForm action={draftOutreach} submitLabel="Draft message" className="stack-sm">
-                <input type="hidden" name="requirementId" value={requirement.id} />
-                <div className="field-grid">
-                  <Field label="Supplier" htmlFor="outreachSupplier" required>
-                    <select
-                      className="select"
-                      id="outreachSupplier"
-                      name="supplierId"
-                      required
-                    >
-                      {availableSuppliers.map((supplier) => (
-                        <option key={supplier.id} value={supplier.id}>
-                          {supplier.name}
-                        </option>
-                      ))}
-                    </select>
-                  </Field>
-                  <Field label="Channel" htmlFor="channel" required>
-                    <select className="select" id="channel" name="channel" defaultValue="whatsapp">
-                      <option value="whatsapp">WhatsApp</option>
-                      <option value="email">Email</option>
-                      <option value="phone">Phone</option>
-                    </select>
-                  </Field>
+            <div className="stack-sm">
+              <form action={sourcingUrl} method="get" className="stack-sm">
+                <Field label="Search suppliers" htmlFor="supplier-search">
+                  <input
+                    className="input"
+                    id="supplier-search"
+                    name="supplier"
+                    type="search"
+                    maxLength={120}
+                    defaultValue={supplierSearch}
+                    placeholder="Name, category, city or state"
+                  />
+                </Field>
+                <div className="row">
+                  <button className="btn btn-ghost btn-sm" type="submit">Search</button>
+                  {supplierSearch ? <Link className="link-button" href={sourcingUrl}>Clear search</Link> : null}
                 </div>
-              </ActionForm>
+              </form>
+              {availableSuppliers.length === 0 ? (
+                <p className="meta">No eligible suppliers match this search.</p>
+              ) : (
+                <ActionForm action={draftOutreach} submitLabel="Draft message" className="stack-sm">
+                  <input type="hidden" name="requirementId" value={requirement.id} />
+                  <div className="field-grid">
+                    <OutreachSupplierField key={supplierSearch} options={availableSuppliers} />
+                    <Field label="Channel" htmlFor="channel" required>
+                      <select className="select" id="channel" name="channel" defaultValue="whatsapp">
+                        <option value="whatsapp">WhatsApp</option>
+                        <option value="email">Email</option>
+                        <option value="phone">Phone</option>
+                      </select>
+                    </Field>
+                  </div>
+                </ActionForm>
+              )}
             </div>
-          )}
+          ))}
         </div>
       </Card>
 
