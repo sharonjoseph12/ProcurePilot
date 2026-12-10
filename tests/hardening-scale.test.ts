@@ -6,6 +6,7 @@ import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const jar = new Map<string, string>();
+const requestHeaders = new Map<string, string>();
 
 vi.mock("next/headers", () => ({
   cookies: async () => ({
@@ -13,6 +14,9 @@ vi.mock("next/headers", () => ({
       jar.has(name) ? { name, value: jar.get(name) as string } : undefined,
     set: (name: string, value: string) => jar.set(name, value),
     delete: (name: string) => jar.delete(name),
+  }),
+  headers: async () => ({
+    get: (name: string) => requestHeaders.get(name.toLowerCase()) ?? null,
   }),
 }));
 
@@ -88,6 +92,7 @@ beforeEach(() => {
     db.delete(table).run();
   }
   jar.clear();
+  requestHeaders.clear();
 });
 
 describe("phase 5 hardening, team rbac, rate limiting, and scale", () => {

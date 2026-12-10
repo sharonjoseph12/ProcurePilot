@@ -10,6 +10,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  */
 
 const jar = new Map<string, string>();
+const requestHeaders = new Map<string, string>();
 
 vi.mock("next/headers", () => ({
   cookies: async () => ({
@@ -17,6 +18,9 @@ vi.mock("next/headers", () => ({
       jar.has(name) ? { name, value: jar.get(name) as string } : undefined,
     set: (name: string, value: string) => jar.set(name, value),
     delete: (name: string) => jar.delete(name),
+  }),
+  headers: async () => ({
+    get: (name: string) => requestHeaders.get(name.toLowerCase()) ?? null,
   }),
 }));
 
@@ -101,6 +105,7 @@ beforeEach(async () => {
     db.delete(table).run();
   }
   jar.clear();
+  requestHeaders.clear();
 });
 
 describe("registration and sign-in", () => {
@@ -148,6 +153,18 @@ describe("registration and sign-in", () => {
     const blocked = await run(auth.login, { email: OWNER.email, password: OWNER.password });
     expect(blocked.result).toMatchObject({ ok: false });
     expect((blocked.result as { error: string }).error).toContain("Too many attempts");
+  });
+
+  it("does not let one client's failures lock out another client", async () => {
+    await run(auth.register, OWNER);
+    jar.clear();
+    requestHeaders.set("x-forwarded-for", "203.0.113.9");
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      await run(auth.login, { email: OWNER.email, password: `wrong-${attempt}` });
+    }
+    requestHeaders.set("x-forwarded-for", "198.51.100.7");
+    const good = await run(auth.login, { email: OWNER.email, password: OWNER.password });
+    expect(good.redirect).toBe("/app");
   });
 });
 
@@ -1220,6 +1237,19 @@ describe("phase 4 extraction, webhooks, channels, and notifications", () => {
     // Notification read clears badge
     await integrations.markAllNotificationsRead();
     expect(queries.getUnreadNotificationCount(owner.orgId, "owner")).toBe(0);
+
+    // A second workspace cannot claim the same WhatsApp phone number ID
+    await run(auth.register, {
+      ...OWNER,
+      orgName: "Other WhatsApp Workspace",
+      email: "other-wa@example.test",
+    });
+    const duplicatePhone = await run(integrations.rotateWebhookConfig, {
+      whatsappPhoneId: "123456",
+      inboundEmail: "",
+      rotateToken: "off",
+    });
+    expect(duplicatePhone.result).toMatchObject({ ok: false });
   });
 });
 

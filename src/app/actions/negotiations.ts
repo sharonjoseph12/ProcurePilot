@@ -623,7 +623,7 @@ export async function submitAgreement(
           submittedAt: negotiation.submittedAt ?? now,
           approvedBy: nextStatus === "agreed" ? user.id : null,
           approvedAt: nextStatus === "agreed" ? now : null,
-          overrideReason: overrideReason || negotiation.overrideReason,
+          overrideReason,
           outcomeNote: outcomeNote || negotiation.outcomeNote,
           updatedAt: now,
         })

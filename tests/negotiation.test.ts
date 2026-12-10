@@ -49,6 +49,7 @@ describe("parseCreditDays", () => {
   it("extracts credit periods and advance terms", () => {
     expect(parseCreditDays("30 days credit")).toBe(30);
     expect(parseCreditDays("Net 45d")).toBe(45);
+    expect(parseCreditDays("Net 30")).toBe(30);
     expect(parseCreditDays("50% advance")).toBe(0);
     expect(parseCreditDays("")).toBeNull();
   });

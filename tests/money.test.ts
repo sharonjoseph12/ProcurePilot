@@ -28,6 +28,10 @@ describe("parseRupeesToPaise", () => {
     expect(parseRupeesToPaise("-50")).toBeNull();
     expect(parseRupeesToPaise("₹")).toBeNull();
   });
+
+  it("rejects amounts beyond safe integer paise", () => {
+    expect(parseRupeesToPaise("99999999999999999999999999")).toBeNull();
+  });
 });
 
 describe("parseQuantity", () => {

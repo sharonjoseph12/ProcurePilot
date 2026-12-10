@@ -1,6 +1,7 @@
 "use server";
 
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { eq } from "drizzle-orm";
 import { getDb } from "@/lib/db";
@@ -95,7 +96,12 @@ export async function login(
 
   const email = parsed.data.email.toLowerCase();
   const { password } = parsed.data;
-  if (isLoginBlocked(email)) {
+  const forwarded = (await headers()).get("x-forwarded-for")?.split(",")[0]?.trim();
+  const clientKey = createHash("sha256")
+    .update(forwarded || "local")
+    .digest("hex")
+    .slice(0, 24);
+  if (isLoginBlocked(email, clientKey)) {
     return actionError("Too many attempts. Try again in 15 minutes.");
   }
 
@@ -103,7 +109,7 @@ export async function login(
   const valid = await verifyPassword(password, user?.passwordHash ?? DUMMY_HASH);
 
   if (!user || !valid) {
-    recordFailedLogin(email);
+    recordFailedLogin(email, clientKey);
     return actionError("Email or password is incorrect.");
   }
 
@@ -111,7 +117,7 @@ export async function login(
     return actionError("This account has been disabled. Contact your workspace owner.");
   }
 
-  clearLoginAttempts(email);
+  clearLoginAttempts(email, clientKey);
   writeAudit(getDb(), {
     orgId: user.orgId,
     userId: user.id,

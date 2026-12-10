@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, gt, inArray, isNotNull, isNull, ne, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, inArray, isNotNull, isNull, ne, notInArray, sql } from "drizzle-orm";
 import { getTableColumns } from "drizzle-orm";
 import { getDb } from "./db";
 import {
@@ -911,7 +911,7 @@ export function getInboxData(orgId: string, role: Role = "buyer") {
       status: requirements.status,
     })
     .from(requirements)
-    .where(and(eq(requirements.orgId, orgId), ne(requirements.status, "closed")))
+    .where(and(eq(requirements.orgId, orgId), notInArray(requirements.status, ["closed", "cancelled"])))
     .orderBy(desc(requirements.createdAt))
     .all();
 

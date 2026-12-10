@@ -7,6 +7,18 @@ import { getUploadRootDir } from "@/lib/document-extract";
 
 export const dynamic = "force-dynamic";
 
+// quick_check scans the whole database; avoid re-running it on every probe.
+const INTEGRITY_TTL_MS = process.env.NODE_ENV === "test" ? 0 : 30_000;
+let integrityCache: { at: number; ok: boolean } | null = null;
+
+function cachedStorageCheck(): boolean {
+  const now = Date.now();
+  if (!integrityCache || now - integrityCache.at >= INTEGRITY_TTL_MS) {
+    integrityCache = { at: now, ok: checkStorage() };
+  }
+  return integrityCache.ok;
+}
+
 function checkStorage(): boolean {
   const filename = process.env.DATABASE_PATH || DEFAULT_DB_PATH;
   if (process.env.NODE_ENV === "test" && filename === ":memory:") {
@@ -29,7 +41,7 @@ function checkStorage(): boolean {
 export async function GET() {
   const started = Date.now();
   try {
-    const integrityOk = checkStorage();
+    const integrityOk = cachedStorageCheck();
     const latencyMs = Date.now() - started;
 
     return NextResponse.json(

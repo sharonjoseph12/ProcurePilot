@@ -3,6 +3,12 @@ import { parsePercentToBp, parseQuantity, parseRupeesToPaise } from "./money";
 
 const optionalText = (max: number) => z.string().trim().max(max).default("");
 
+const isCalendarDate = (value: string): boolean => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+};
+
 const optionalMoney = (label: string) =>
   z
     .string()
@@ -46,9 +52,7 @@ const optionalDate = z
   .max(10)
   .default("")
   .refine(
-    (value) =>
-      value === "" ||
-      (/^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(new Date(`${value}T12:00:00Z`).getTime())),
+    (value) => value === "" || isCalendarDate(value),
     "Enter a valid date",
   )
   .transform((value) => (value === "" ? null : value));
@@ -263,9 +267,7 @@ const requiredDate = (label: string) =>
     .min(1, `Enter the ${label}`)
     .max(10)
     .refine(
-      (value) =>
-        /^\d{4}-\d{2}-\d{2}$/.test(value) &&
-        !Number.isNaN(new Date(`${value}T12:00:00Z`).getTime()),
+      (value) => isCalendarDate(value),
       `Enter a valid ${label}`,
     );
 

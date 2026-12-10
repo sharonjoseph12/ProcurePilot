@@ -40,12 +40,23 @@ A focused review of the order, integration, and extraction code fixed eight conc
 - Recording a supplier's revised delivery date no longer overwrites the original promise used for on-time metrics.
 - Retrying an outreach message no longer regresses a `responded` supplier or rewrites the outbound `createdAt`.
 
+A second pass over auth, validation, negotiation, queries, and health fixed eight more:
+
+- `parseRupeesToPaise` rejects amounts beyond safe-integer paise instead of persisting floats.
+- Login lockout is keyed by email plus hashed client IP, so one client cannot lock out another.
+- Impossible calendar dates (`2026-02-31`) are rejected by a round-trip check.
+- `/api/health` caches the `PRAGMA quick_check` result for 30 seconds.
+- `parseCreditDays("Net 30")` now returns 30.
+- Inbox open requirements exclude cancelled records.
+- `acceptInvitation` re-checks and conditionally updates the invitation inside the transaction.
+- Negotiation update clears a stale `overrideReason` when none is supplied.
+
 ## Checks
 
 | Command | Result |
 | --- | --- |
 | `pnpm typecheck` | clean |
-| `pnpm test` | 14 files, 102 tests passing |
+| `pnpm test` | 15 files, 106 tests passing |
 | `pnpm lint` | clean (0 errors, 0 warnings) |
 | `pnpm build` | passed on 2026-12-10 with 24 app/API routes plus `/_not-found` |
 | `pnpm build --webpack` | passed on 2026-12-06 with the approved Node runtime, 24 app/API routes plus `/_not-found` |
@@ -66,7 +77,7 @@ Foundation & Domain (Phases 1–5 + Audit Hardening)
 - `src/lib/rate-limit.ts`, `src/lib/observability.ts`, `src/app/api/health/route.ts`, `src/app/error.tsx`, `src/app/(app)/app/error.tsx`, `next.config.ts`, `docs/DEPLOYMENT_RUNBOOK.md` — durable DB rate limiting on webhooks/invites, secret-scrubbed telemetry (`system_events`), `/api/health`, recoverable error boundaries, `8mb` Server Action upload limit, hardened CSP + CORP headers, and deployment operations guide.
 
 Tests
-- `tests/` (14 files, 102 tests) covers domain calculations, parsers, LLM guardrails, DB constraints and tenant isolation, server actions and inbound webhooks, CSV serialization and order export, approval and delay counters, team RBAC, session revocation, rate limiting, health, backup/restore, PostgreSQL export parity, and WAL concurrency.
+- `tests/` (15 files, 106 tests) covers domain calculations, parsers, LLM guardrails, DB constraints and tenant isolation, server actions and inbound webhooks, CSV serialization and order export, approval and delay counters, team RBAC, session revocation, rate limiting, health, backup/restore, PostgreSQL export parity, and WAL concurrency.
 
 ## Next
 

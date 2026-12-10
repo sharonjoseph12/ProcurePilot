@@ -115,25 +115,43 @@ export async function destroySession(): Promise<void> {
   store.delete(SESSION_COOKIE);
 }
 
-export function isLoginBlocked(email: string): boolean {
+function attemptKey(email: string, clientKey: string): string {
+  return clientKey ? `${email}|${clientKey}` : email;
+}
+
+export function isLoginBlocked(email: string, clientKey = ""): boolean {
   const cutoff = new Date(Date.now() - ATTEMPT_WINDOW_MS).toISOString();
   const rows = getDb()
     .select({ id: loginAttempts.id })
     .from(loginAttempts)
-    .where(and(eq(loginAttempts.email, email), gt(loginAttempts.createdAt, cutoff)))
+    .where(
+      and(
+        eq(loginAttempts.email, attemptKey(email, clientKey)),
+        gt(loginAttempts.createdAt, cutoff),
+      ),
+    )
     .all();
   return rows.length >= MAX_ATTEMPTS;
 }
 
-export function recordFailedLogin(email: string): void {
+export function recordFailedLogin(email: string, clientKey = ""): void {
   const cutoff = new Date(Date.now() - ATTEMPT_WINDOW_MS).toISOString();
   const db = getDb();
   db.delete(loginAttempts).where(lt(loginAttempts.createdAt, cutoff)).run();
   db.insert(loginAttempts)
-    .values({ id: randomUUID(), email, createdAt: new Date().toISOString() })
+    .values({
+      id: randomUUID(),
+      email: attemptKey(email, clientKey),
+      createdAt: new Date().toISOString(),
+    })
     .run();
 }
 
-export function clearLoginAttempts(email: string): void {
-  getDb().delete(loginAttempts).where(eq(loginAttempts.email, email)).run();
+export function clearLoginAttempts(email: string, clientKey = ""): void {
+  const db = getDb();
+  db.delete(loginAttempts).where(eq(loginAttempts.email, email)).run();
+  const keyed = attemptKey(email, clientKey);
+  if (keyed !== email) {
+    db.delete(loginAttempts).where(eq(loginAttempts.email, keyed)).run();
+  }
 }

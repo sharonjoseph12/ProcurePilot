@@ -30,7 +30,8 @@ export function parseRupeesToPaise(input: string): Paise | null {
 
   const [whole = "0", fraction = ""] = value.split(".");
   const paise = Number(whole) * 100 + Math.round(Number(`0.${fraction || "0"}`) * 100);
-  return paise * multiplier;
+  const total = paise * multiplier;
+  return Number.isSafeInteger(total) ? total : null;
 }
 
 /** Parses a quantity such as "2,000", "1.5", "2000 pcs". */

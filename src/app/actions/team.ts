@@ -352,33 +352,63 @@ export async function acceptInvitation(
   const passwordHash = await hashPassword(password);
   const userId = randomUUID();
 
-  db.transaction((tx) => {
-    tx.insert(users)
-      .values({
-        id: userId,
-        orgId: invite.orgId,
-        name,
-        email: invite.email,
-        passwordHash,
-        role: invite.role,
-        createdAt: now,
-      })
-      .run();
+  try {
+    db.transaction((tx) => {
+      // Re-check inside the transaction so a concurrent accept/revoke cannot slip through.
+      const fresh = tx
+        .select()
+        .from(invitations)
+        .where(
+          and(
+            eq(invitations.id, invite.id),
+            isNull(invitations.acceptedAt),
+            isNull(invitations.revokedAt),
+          ),
+        )
+        .get();
+      if (!fresh || fresh.expiresAt <= now) {
+        throw new Error("invite_unavailable");
+      }
 
-    tx.update(invitations)
-      .set({ acceptedAt: now })
-      .where(eq(invitations.id, invite.id))
-      .run();
+      tx.insert(users)
+        .values({
+          id: userId,
+          orgId: fresh.orgId,
+          name,
+          email: fresh.email,
+          passwordHash,
+          role: fresh.role,
+          createdAt: now,
+        })
+        .run();
 
-    writeAudit(tx, {
-      orgId: invite.orgId,
-      userId,
-      action: "team.invite_accept",
-      entityType: "user",
-      entityId: userId,
-      detail: { email: invite.email, role: invite.role, invitationId: invite.id },
+      const accepted = tx
+        .update(invitations)
+        .set({ acceptedAt: now })
+        .where(
+          and(
+            eq(invitations.id, invite.id),
+            isNull(invitations.acceptedAt),
+            isNull(invitations.revokedAt),
+          ),
+        )
+        .run();
+      if (accepted.changes !== 1) {
+        throw new Error("invite_unavailable");
+      }
+
+      writeAudit(tx, {
+        orgId: fresh.orgId,
+        userId,
+        action: "team.invite_accept",
+        entityType: "user",
+        entityId: userId,
+        detail: { email: fresh.email, role: fresh.role, invitationId: invite.id },
+      });
     });
-  });
+  } catch {
+    return actionError("This invitation is invalid, revoked, or already used.");
+  }
 
   await createSession(userId);
   redirect("/app");

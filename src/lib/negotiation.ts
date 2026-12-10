@@ -134,7 +134,9 @@ export function parseCreditDays(paymentTerms: string): number | null {
   const lower = paymentTerms.trim().toLowerCase();
   if (!lower) return null;
   if (/\b(?:advance|prepaid|cod|cash on delivery|against delivery)\b/.test(lower)) return 0;
-  const match = lower.match(/(?:net\s*)?(\d{1,3})\s*(?:days?|d)\b/);
+  const match =
+    lower.match(/\bnet\s*(\d{1,3})\b/) ??
+    lower.match(/(\d{1,3})\s*(?:days?|d)\b/);
   if (match?.[1]) {
     const days = Number(match[1]);
     return Number.isSafeInteger(days) && days >= 0 ? days : null;
