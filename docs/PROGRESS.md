@@ -5,7 +5,7 @@ Last updated: 2026-12-10
 ## Where we are
 
 **Phases 1–5, codebase audit fixes, and printable PO / safe CSV export (`006-po-print-export`): complete.**
-All implementation tasks in specs `001`–`006` are checked off. The handoff still lists production deployment and live PostgreSQL cutover as outstanding.
+All implementation tasks in specs `001`–`006` and `008`–`010` are checked off; spec `007` has only its external T013 rehearsal open. The handoff still lists the live PostgreSQL runtime cutover as outstanding.
 
 ## Spec 007 implementation
 

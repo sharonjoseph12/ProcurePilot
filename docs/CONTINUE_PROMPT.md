@@ -13,9 +13,9 @@ Use `docs/PROGRESS.md` for the latest check results and `docs/HANDOFF.md` for de
 
 Do this next:
 
-1. Check `git status` and review the pending Phase 3–5, audit, and spec 006 changes before committing on `main`.
-2. Continue T013 in `specs/007-production-deployment-recovery/tasks.md`. Use the deployment runbook and quickstart to rehearse on an approved host with HTTPS, an off-host encrypted restic repository and an operator alert destination. Record seven days of freshness evidence and the independent operator walkthrough. Local implementation and rehearsal are complete.
-3. Apply migration `0005_outreach_follow_ups` when deploying spec `009`. The requirement page now supports supplier search and logging completed follow-up attempts. Public supplier discovery under PRD §6.2 awaits an approved sourcing provider.
+1. Work through T013 in `specs/007-production-deployment-recovery/tasks.md`. Use the deployment runbook and quickstart to rehearse on an approved host with HTTPS, an off-host encrypted restic repository and an operator alert destination. Record seven days of freshness evidence and the independent operator walkthrough. Local implementation and rehearsal are complete.
+2. Apply migration `0005_outreach_follow_ups` when deploying spec `009`. The requirement page now supports supplier search and logging completed follow-up attempts. Public supplier discovery under PRD §6.2 awaits an approved sourcing provider.
+3. Optional post-roadmap work: PostgreSQL runtime cutover (`pnpm add pg`, async DB layer) and a live OIDC authorization-code flow, both requiring external infrastructure to verify.
 
 Rules: Ponytail — smallest complete change, no mock data or fake buttons. Money is integer paise.
 Every query scoped by `org_id`; every mutation writes an audit row. Run `pnpm typecheck && pnpm test && pnpm lint && pnpm build`
