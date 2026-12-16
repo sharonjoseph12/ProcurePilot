@@ -5,7 +5,7 @@ If continuing maintenance, deployment, or post-roadmap features in a fresh chat 
 
 ---
 
-Continue ProcurePilot from spec 022. Follow AGENTS.md in order. Verify reply revisions in two authenticated sessions and review supplier credit evidence next. Keep pitch work paused.
+Continue ProcurePilot from spec 024. Follow AGENTS.md in order. Verify the AI Mail Agent in a signed-in Gmail session. Keep test messages private and pitch work paused.
 
 Read, in this order: `AGENTS.md`, `docs/PROGRESS.md`, `docs/HANDOFF.md`, `docs/ROADMAP.md`,
 `docs/DEPLOYMENT_RUNBOOK.md`, and `.specify/memory/constitution.md`.

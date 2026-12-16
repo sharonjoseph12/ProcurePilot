@@ -118,3 +118,11 @@ Exit when buyers can prioritize active negotiations using supplier-backed totals
 ## 022 · Reply revisions
 
 Exit when one reviewed reply records one traceable supplier offer without approval or duplicate conversion.
+
+## 023 · Gmail access
+
+Exit with authenticated consent, private message selection and audited one-time import. Live access requires user consent.
+
+## 024 · AI Mail Agent
+
+Exit when buyers can inspect selected mail and compare matched supplier quotes privately with terms and next steps.

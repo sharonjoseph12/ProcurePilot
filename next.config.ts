@@ -9,6 +9,7 @@ const nextConfig: NextConfig = {
       bodySizeLimit: "8mb",
     },
   },
+  logging: { incomingRequests: { ignore: [/\/api\/auth\/gmail\/callback/] } },
   poweredByHeader: false,
   devIndicators: false,
   async headers() {

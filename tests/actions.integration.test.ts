@@ -1647,3 +1647,69 @@ it("creates private batch drafts atomically and never dispatches them", async ()
   expect(await outreach.draftOutreach(IDLE, batch)).toMatchObject({ ok: false });
   expect(db.select().from(schema.auditLog).all().filter(r => r.action === "outreach.create")).toHaveLength(2);
 });
+
+describe("Gmail consent and selective import", () => {
+  it("binds consent to the session, previews headers and imports the selected text once", async () => {
+    await run(auth.register, OWNER);
+    const base = "http://localhost:3000/api/auth/gmail/";
+    const { GET: start } = await import("@/app/api/auth/gmail/start/route");
+    const { GET: callback } = await import("@/app/api/auth/gmail/callback/route");
+    const { scope, accessCookie, flowCookie, gmailSession } = await import("@/lib/gmail");
+    const { searchGmail, previewGmail, importGmail, disconnectGmail } = await import("@/app/actions/gmail");
+    const email = "buyer@example.invalid";
+    const mail = { id: "abc", internalDate: "1700000000000", payload: {
+      headers: [{ name: "From", value: "Supplier <sales@example.invalid>" }, { name: "Subject", value: "RFQ" }],
+      parts: [{ filename: "private.txt", mimeType: "text/plain", body: { data: "abc" } },
+        { mimeType: "text/plain", body: { data: Buffer.from("Unit price ₹100").toString("base64url") } }],
+    } };
+    const http = vi.fn().mockResolvedValueOnce(Response.json({ scope, access_token: "private-token", expires_in: 3600 }))
+      .mockResolvedValueOnce(Response.json({ emailAddress: email }))
+      .mockResolvedValueOnce(Response.json({ messages: [{ id: "abc" }] }))
+      .mockImplementation(async () => Response.json(mail));
+    vi.stubGlobal("fetch", http);
+    vi.stubEnv("GOOGLE_CLIENT_ID", "test-client");
+    vi.stubEnv("GOOGLE_CLIENT_SECRET", "test-secret");
+    vi.stubEnv("GOOGLE_REDIRECT_URI", base + "callback");
+    try {
+      const response = await start(new NextRequest(base + "start", { headers: { host: "localhost:3000" } }));
+      const consent = new URL(response.headers.get("location")!);
+      expect(consent.origin).toBe("https://accounts.google.com");
+      expect(consent.searchParams.get("scope")).toBe(scope);
+      expect(consent.searchParams.get("code_challenge_method")).toBe("S256");
+      expect(consent.href).not.toContain("test-secret");
+      const finish = (state: string) => callback(new NextRequest(base + "callback?code=test&state=" + state));
+      expect((await finish("invalid")).headers.get("location")).toContain("gmail=expired");
+      expect(http).not.toHaveBeenCalled();
+      const state = consent.searchParams.get("state")!;
+      expect((await finish(state)).headers.get("location")).toContain("gmail=connected");
+      expect(jar.has(flowCookie)).toBe(false);
+      expect(jar.get(accessCookie)).not.toContain("private-token");
+      expect((await finish(state)).headers.get("location")).toContain("gmail=expired");
+      const preview = await searchGmail({}, form({ keywords: "RFQ" }));
+      expect(preview.messages?.[0]?.subject).toBe("RFQ");
+      expect(JSON.stringify(preview)).not.toContain("Unit price");
+      expect(await previewGmail("different@example.invalid", mail.id)).toHaveProperty("error");
+      const review = await previewGmail(email, mail.id);
+      expect(review).toEqual({ body: "Unit price ₹100", subject: "RFQ" });
+      const db = getDb();
+      expect(db.select().from(schema.inboundMessages).all()).toHaveLength(0);
+      const choice = { id: mail.id, account: email };
+      const saved = await run(importGmail, choice);
+      expect(saved.redirect).toContain("view=messages&reply=");
+      expect((await run(importGmail, choice)).redirect).toBe(saved.redirect);
+      expect(db.select().from(schema.inboundMessages).all()).toMatchObject([
+        { body: "Unit price ₹100", senderAddress: "sales@example.invalid", status: "pending_review" },
+      ]);
+      const sealed = jar.get(accessCookie)!;
+      jar.set(accessCookie, "tampered" + sealed);
+      expect((await gmailSession())?.connected).toBeNull();
+      jar.set(accessCookie, sealed);
+      await run(disconnectGmail, {});
+      expect(jar.has(accessCookie)).toBe(false);
+      expect((await run(importGmail, choice)).result).toMatchObject({ ok: false });
+    } finally {
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+    }
+  });
+});

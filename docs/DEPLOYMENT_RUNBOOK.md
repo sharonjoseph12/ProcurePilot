@@ -160,3 +160,9 @@ Back up SQLite, then apply `drizzle/0007_price_history.sql` with `pnpm db:migrat
 Back up SQLite, stop the existing service and run `pnpm db:migrate` on the configured database before deploying the revision editor. Migration `drizzle/0009_reply_revisions.sql` adds an optional foreign key and unique source index to negotiation rounds. Existing manual rounds remain unlinked. Restart the service after migration so cached connections see the column.
 
 In Inbox → Supplier replies, open a pending message matched to a known supplier. Choose Review revision beside its active requirement. Check the sender, billing unit, amount, carried charges and delivery date. Revisions keep the original tax treatment and expiry. Use the new quote form if these changed. Confirm the review and record it only for a genuine supplier offer. Verify the new ledger entry opens the original message and the message opens the same round. Agreement approval remains separate.
+
+### Gmail session access
+
+Set GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET and GOOGLE_REDIRECT_URI on the server. Register the exact callback http://localhost:3000/api/auth/gmail/callback for local development. Use the HTTPS origin with the same path for deployment. Exclude callback query strings from proxy logs. Enable Gmail API and add authorized test accounts while the Google client is in testing.
+
+Sign into ProcurePilot on the registered origin as an owner or buyer. Open Settings → Integrations → Connect Gmail. Grant read-only access in Google, verify the displayed address and search for supplier mail. Review the source before importing. The selected plain text, including quoted history, becomes visible to the workspace. Attachments and HTML-only bodies are unsupported. No background sync. Disconnect locally clears the current session connection. Remove the grant at https://myaccount.google.com/connections to revoke Google access.

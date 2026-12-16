@@ -1,3 +1,5 @@
+import { gmailSession } from "@/lib/gmail";
+import { GmailSearch } from "@/components/gmail-search";
 import { draftLocalQuestion } from "@/app/actions/negotiations";
 import { SupplierConversations } from "@/components/supplier-conversations";
 import { HistoryImport } from "@/components/history-import";
@@ -64,6 +66,7 @@ export default async function InboxPage({
   const pending = inbox.inboundMessages.filter((message) => message.status === "pending_review").length;
   const views = [
     { key: "alerts", label: "Notifications", count: unreadCount || undefined },
+    ...(!isViewer ? [{ key: "agent", label: "AI Mail Agent" }] : []),
     { key: "conversations", label: "Conversations" },
     { key: "messages", label: "Supplier replies", count: focused ? undefined : pending || undefined },
     { key: "sent", label: "Outgoing" },
@@ -73,6 +76,7 @@ export default async function InboxPage({
 
   const selected = views.find((item) => item.key === view)?.key ?? "alerts";
 
+  const gmail = selected === "agent" ? await gmailSession() : null;
   const imported = selected === "import" && !isViewer ? recentPriceImports(user.orgId) : [];
   return (
     <div className="app-page inbox-page">
@@ -84,6 +88,9 @@ export default async function InboxPage({
       />
       <ViewLinks label="Inbox" path="/app/inbox" views={views} selected={selected} />
 
+      {selected === "agent" && <Card title="AI Mail Agent" description="Compare supplier offers privately. Only an explicit import shares a message with your workspace.">
+        <GmailSearch email={gmail?.connected?.email} configured={!!gmail} localAI={process.env.LOCAL_AI === "true"} />
+      </Card>}
       {selected === "import" && !isViewer && <div className="stack">
         <HistoryImport />
         {!!imported.length && <details className="disclosure">

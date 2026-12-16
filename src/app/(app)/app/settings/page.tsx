@@ -1,3 +1,5 @@
+import { gmailSession } from "@/lib/gmail";
+import { GmailSearch } from "@/components/gmail-search";
 import { PrivacyPanel } from "@/components/privacy-panel";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -35,7 +37,7 @@ export const metadata: Metadata = { title: "Settings" };
 export default async function SettingsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ view?: string; saved?: string; error?: string }>;
+  searchParams: Promise<{ view?: string; gmail?: string; saved?: string; error?: string }>;
 }) {
   const user = await requireUser();
   const org = getOrganization(user.orgId);
@@ -73,6 +75,7 @@ export default async function SettingsPage({
     { key: "privacy", label: "AI & privacy" },
     { key: "system", label: "SSO & system" },
   ];
+  const gmail = query.view === "integrations" ? await gmailSession() : null;
   const requested = query.saved === "password" ? "account" : query.view;
   const selected = views.find((view) => view.key === requested)?.key ?? "business";
 
@@ -358,6 +361,19 @@ export default async function SettingsPage({
 
       {selected === "integrations" ? (
         <div className="stack settings-content">
+          {user.role !== "viewer" && <Card title="Gmail" description="Read-only access to your mailbox. ProcurePilot cannot send, edit or delete your mail.">
+            {query.gmail && query.gmail !== "connected" && <p role="alert" className="form-error">
+              {query.gmail === "declined" ? "Google access declined." : query.gmail === "expired"
+                ? "Sign-in expired. Start again in this browser." : "Connection failed. Check the Gmail API and read-only permission, then try again."}
+            </p>}
+            {gmail?.connected ? <div className="stack-sm">
+              <Link className="link" href="/app/inbox?view=agent">Open AI Mail Agent →</Link>
+              <GmailSearch email={gmail.connected.email} localAI={process.env.LOCAL_AI === "true"} />
+            </div> : gmail ? <div className="stack-sm">
+              <p>Search for supplier messages and choose which ones to share with your workspace. Access lasts up to one hour.</p>
+              <div><a className="btn" href="/api/auth/gmail/start">Connect Gmail</a></div>
+            </div> : <p className="meta">Configure the Google OAuth client and redirect URI on this server to connect Gmail.</p>}
+          </Card>}
           <Card title="Connect supplier messaging">
             <div className="stack-sm">
               <p>Open WhatsApp and email drafts from Supplier outreach. Send in your own app and record replies manually.</p>

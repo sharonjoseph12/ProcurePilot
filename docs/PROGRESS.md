@@ -1,6 +1,14 @@
 # Progress
 
-Last updated: 2026-12-15
+Last updated: 2026-12-17
+
+## Spec 024 · AI Mail Agent
+
+Added structured offer extraction and quantity, tax, charge and subtotal checks. Added Inbox AI Mail Agent, Gmail preview, local paste review, source comparison, risk notes and optional on-device questions. Typecheck, 151 tests in 23 files, lint, build and all seven local AI checks passed. Verified the selected PP-001 body in static phone and desktop renders. Four blocks, two matching offers, ₹200 difference before GST. The live authenticated Gmail selection still requires the buyer’s browser session.
+
+## Spec 023 · Gmail access
+
+Added Google read-only authorization and callback routes, session binding, PKCE and encrypted temporary access. Added private search, explicit plain-text import and local disconnect. Typecheck, 148 tests in 22 files, lint and production build passed. Login returned 200 and signed-out settings and callback requests redirected correctly. OAuth and message imports used isolated responses. Live Google consent and the Gmail profile check succeeded at 18:27 UTC on 2026-12-16. No live message import verified.
 
 ## Spec 022 · Reply revisions
 

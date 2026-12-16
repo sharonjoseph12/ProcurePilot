@@ -7,6 +7,6 @@ export const IDLE: ActionState = { ok: true };
 export function actionError(
   error: string,
   fieldErrors: Record<string, string> = {},
-): ActionState {
+): Extract<ActionState, { ok: false }> {
   return { ok: false, error, fieldErrors };
 }
