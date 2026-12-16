@@ -1,3 +1,9 @@
+import { revisionDraft } from "@/lib/reply-revision";
+import { deliveryRisk } from "@/lib/buying-queue";
+import { lastSupplierOffer } from "@/lib/negotiation";
+import { AgreementSheet } from "@/components/agreement-sheet";
+import { agreementReview } from "@/lib/agreement-review";
+import { ContactSupplier } from "@/components/contact-supplier";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -26,7 +32,8 @@ import {
 } from "@/components/ui";
 import { computeBenchmark } from "@/lib/benchmark";
 import { getChannelStatus } from "@/lib/channels";
-import { formatDateTime, formatINR, paiseToRupeeInput } from "@/lib/format";
+import { formatDateTime, formatINR, paiseToRupeeInput, todayIST } from "@/lib/format";
+import { offerBlocker } from "@/lib/offer-review";
 import {
   buildSimulatorScenarios,
   buildSupplierNegotiationProfile,
@@ -37,6 +44,7 @@ import {
 import {
   getBenchmarkObservations,
   getNegotiationDetail,
+  getPendingReply,
   getOrganization,
   getPurchaseOrderByNegotiation,
   getSupplierMetrics,
@@ -47,8 +55,9 @@ import { requireUser } from "@/lib/session";
 export const metadata: Metadata = { title: "Negotiation" };
 
 export default async function NegotiationDetailPage({
-  params,
+  params, searchParams,
 }: {
+  searchParams: Promise<{ reply?: string | string[] }>;
   params: Promise<{ id: string }>;
 }) {
   const user = await requireUser();
@@ -58,9 +67,12 @@ export default async function NegotiationDetailPage({
 
   const { negotiation, requirement, supplier, quote, rounds, submittedByName, approvedByName } =
     detail;
+  const today = todayIST();
+  const blocker = offerBlocker(quote, requirement.quantity, today, negotiation, rounds.at(-1)?.kind);
   const existingPo = getPurchaseOrderByNegotiation(user.orgId, negotiation.id);
   const org = getOrganization(user.orgId);
   const approvalThresholdPaise = org?.approvalThresholdPaise ?? 0;
+  const review = agreementReview(requirement, quote, negotiation, approvalThresholdPaise, user.role, supplier.name);
 
   const { pastRecords } = getSupplierNegotiationHistory(
     user.orgId,
@@ -73,24 +85,28 @@ export default async function NegotiationDetailPage({
     supplierMetrics.quoteCount,
   );
   const benchmark = computeBenchmark(
-    getBenchmarkObservations(user.orgId, requirement.productKey),
+    getBenchmarkObservations(user.orgId, requirement.productKey, requirement.unit),
   );
 
+  const supplierRound = lastSupplierOffer(rounds);
+  const offer = supplierRound ?? quote;
+  const latest = rounds.at(-1);
   const baseline = {
-    unitPricePaise: negotiation.currentUnitPricePaise,
-    gstRateBp: negotiation.currentGstRateBp,
-    gstIncluded: negotiation.currentGstIncluded,
-    transportPaise: negotiation.currentTransportPaise,
-    packagingPaise: negotiation.currentPackagingPaise,
-    otherPaise: negotiation.currentOtherPaise,
-    landedTotalPaise: negotiation.currentLandedTotalPaise,
-    landedUnitPaise: negotiation.currentLandedUnitPaise,
-    deliveryDays: negotiation.currentDeliveryDays,
-    paymentTerms: negotiation.currentPaymentTerms,
-    creditDays: negotiation.currentCreditDays,
-    moq: negotiation.currentMoq,
+    unitPricePaise: offer.unitPricePaise,
+    gstRateBp: offer.gstRateBp,
+    gstIncluded: offer.gstIncluded,
+    transportPaise: offer.transportPaise,
+    packagingPaise: offer.packagingPaise,
+    otherPaise: offer.otherPaise,
+    landedTotalPaise: offer.landedTotalPaise,
+    landedUnitPaise: offer.landedUnitPaise,
+    deliveryDays: offer.deliveryDays,
+    paymentTerms: offer.paymentTerms,
+    creditDays: supplierRound?.creditDays ?? parseCreditDays(offer.paymentTerms),
+    moq: offer.moq ?? quote.moq,
   };
 
+  const timing = deliveryRisk(today, requirement.deliveryBy, baseline.deliveryDays);
   const strategy = deriveStrategy({
     quote: {
       unitPricePaise: quote.unitPricePaise,
@@ -138,12 +154,15 @@ export default async function NegotiationDetailPage({
   const totalSavings = quote.landedTotalPaise - negotiation.currentLandedTotalPaise;
   const unitSavings = quote.landedUnitPaise - negotiation.currentLandedUnitPaise;
   const canWrite = user.role !== "viewer";
-  const channelStatus = getChannelStatus();
+  const channelStatus = getChannelStatus(user.orgId);
   const requirementOpen =
     requirement.status !== "approved" &&
     requirement.status !== "closed" &&
     requirement.status !== "cancelled";
   const isActive = negotiation.status === "active" && requirementOpen;
+  const { reply } = await searchParams;
+  const source = isActive && canWrite && typeof reply === "string"
+    ? getPendingReply(user.orgId, reply, supplier.id, requirement.id) : null;
 
   return (
     <div className="app-page">
@@ -171,18 +190,58 @@ export default async function NegotiationDetailPage({
         }
       />
 
-      <section className="grid-4" aria-label="Commercial summary">
+      {reply && !source && <SourceNote>
+        This reply is unavailable, already reviewed or unrelated to an active negotiation. <Link className="link" href="/app/inbox?view=messages">Return to replies</Link>
+      </SourceNote>}
+      {isActive && (!reply || source) ? (
+        <NegotiationWorkbench
+          key={review.version + (source?.id ?? "")}
+          source={source ? { ...source, draft: revisionDraft(source.body, requirement.quantity, requirement.unit), validity: quote.validity } : null}
+          roundCount={negotiation.roundCount}
+          supplierRound={supplierRound?.roundNumber ?? 0}
+          proposal={latest?.kind === "counteroffer" ? latest.landedTotalPaise : null}
+          blocker={blocker ?? review.error ?? timing}
+          target={negotiation.targetUnitPaise}
+          localAI={process.env.LOCAL_AI === "true"}
+          action={recordNegotiationRound}
+          negotiationId={negotiation.id}
+          quantity={requirement.quantity}
+          unit={requirement.unit}
+          productName={requirement.productName}
+          supplierName={supplier.name}
+          contactName={supplier.contactName}
+          gstRateBp={baseline.gstRateBp}
+          gstIncluded={baseline.gstIncluded}
+          maxUnitPaise={negotiation.maxUnitPaise}
+          initialLandedTotalPaise={quote.landedTotalPaise}
+          current={baseline}
+          scenarios={scenarios}
+          canEdit={canWrite}
+        />
+      ) : null}
+
+      <details className="disclosure">
+        <summary>How to negotiate this quote</summary>
+        <ol className="stack-sm">
+          <li>Review the landed cost, supplier history and suggested limits. Adjust your target and maximum before drafting.</li>
+          <li>Compare scenarios, then record a counteroffer. Copy it or choose a connected channel to send it.</li>
+          <li>Check <Link className="link" href="/app/inbox?view=messages">supplier replies</Link> and record the supplier’s terms as a new round.</li>
+          <li>Submit the agreed terms for approval. The workspace threshold determines when the owner must review.</li>
+        </ol>
+      </details>
+
+      {!isActive && <section className="grid-4" aria-label="Commercial summary">
         <Stat
           label="Initial landed / unit"
           value={formatINR(quote.landedUnitPaise)}
           hint={`Total ${formatINR(quote.landedTotalPaise)}`}
         />
         <Stat
-          label="Current landed / unit"
+          label={negotiation.currentActor === "buyer" ? "Buyer proposal / unit" : "Current landed / unit"}
           value={formatINR(negotiation.currentLandedUnitPaise)}
           hint={
             totalSavings > 0
-              ? `Saved ${formatINR(totalSavings)} (${formatINR(unitSavings)}/${requirement.unit})`
+              ? `Below initial ${formatINR(totalSavings)} (${formatINR(unitSavings)}/${requirement.unit})`
               : totalSavings < 0
                 ? `Over initial ${formatINR(Math.abs(totalSavings))}`
                 : `Total ${formatINR(negotiation.currentLandedTotalPaise)}`
@@ -204,8 +263,10 @@ export default async function NegotiationDetailPage({
               : "No org threshold gate"
           }
         />
-      </section>
+      </section>}
 
+      <details className="disclosure" open={!isActive}>
+        <summary>Supplier history, target and walk-away limit</summary>
       <section className="grid-2" style={{ alignItems: "start" }}>
         <Card
           title="Supplier negotiation profile"
@@ -316,6 +377,7 @@ export default async function NegotiationDetailPage({
           )}
         </Card>
       </section>
+      </details>
 
       <Card
         title="Offer & counteroffer ledger"
@@ -354,7 +416,7 @@ export default async function NegotiationDetailPage({
             rounds.map((round) => {
               const deltaTotal = quote.landedTotalPaise - round.landedTotalPaise;
               return (
-                <div key={round.id} className="card card-tight">
+                <div id={`round-${round.roundNumber}`} key={round.id} className="card card-tight">
                   <div className="spread">
                     <div className="row">
                       <Badge tone={round.actor === "buyer" ? "solid" : "muted"}>
@@ -369,6 +431,7 @@ export default async function NegotiationDetailPage({
                             : "Note"}
                       </span>
                     </div>
+                    {round.inboundId && <Link className="link" href={`/app/inbox?view=messages&reply=${encodeURIComponent(round.inboundId)}`}>View original reply →</Link>}
                     <span className="meta">{formatDateTime(round.createdAt)}</span>
                   </div>
 
@@ -382,7 +445,7 @@ export default async function NegotiationDetailPage({
                     </Fact>
                     <Fact label="Vs initial quote">
                       {deltaTotal >= 0
-                        ? `Saved ${formatINR(deltaTotal)}`
+                        ? `${formatINR(deltaTotal)} below initial`
                         : `+${formatINR(Math.abs(deltaTotal))}`}
                     </Fact>
                   </div>
@@ -404,36 +467,47 @@ export default async function NegotiationDetailPage({
                         <span className="eyebrow">Message</span>
                         <div className="row" style={{ flexWrap: "wrap" }}>
                           <CopyButton text={round.message} />
-                          {canWrite && round.actor === "buyer" && round.kind === "counteroffer" ? (
+                          {canWrite && requirementOpen && negotiation.status === "active" && round.roundNumber === negotiation.roundCount && round.actor === "buyer" && round.kind === "counteroffer" ? (
                             <>
+                              {(["whatsapp", "email"] as const).map(channel => (
+                                <ContactSupplier key={channel} channel={channel} supplierId={supplier.id}
+                                  address={channel === "email" ? supplier.email : supplier.phone}
+                                  message={round.message} subject={`Counteroffer — ${requirement.productName}`} />
+                              ))}
                               {channelStatus.whatsapp.configured ? (
                                 <ActionForm
                                   action={sendChannelMessage}
                                   submitLabel="Send WhatsApp"
+                                  confirmSubmit={`Send this counteroffer to ${supplier.name} via WhatsApp now?`}
                                   submitClassName="btn btn-ghost btn-sm"
                                   inline
                                 >
                                   <input type="hidden" name="entityType" value="negotiation_round" />
                                   <input type="hidden" name="entityId" value={round.id} />
                                   <input type="hidden" name="channel" value="whatsapp" />
+                                  <input type="hidden" name="recipient" value={supplier.phone} />
+                                  <input type="hidden" name="savedMessage" value={round.message} />
                                 </ActionForm>
                               ) : null}
                               {channelStatus.email.configured ? (
                                 <ActionForm
                                   action={sendChannelMessage}
                                   submitLabel="Send Email"
+                                  confirmSubmit={`Send this counteroffer to ${supplier.name} via Email now?`}
                                   submitClassName="btn btn-ghost btn-sm"
                                   inline
                                 >
                                   <input type="hidden" name="entityType" value="negotiation_round" />
                                   <input type="hidden" name="entityId" value={round.id} />
                                   <input type="hidden" name="channel" value="email" />
+                                  <input type="hidden" name="recipient" value={supplier.email} />
+                                  <input type="hidden" name="savedMessage" value={round.message} />
                                 </ActionForm>
                               ) : null}
                               {!channelStatus.whatsapp.configured &&
                               !channelStatus.email.configured ? (
                                 <span className="hint" style={{ margin: 0 }}>
-                                  Manual copy mode (live channel env not configured)
+                                  Review and send in your own app. Opening a draft shares its text with that app.
                                 </span>
                               ) : null}
                             </>
@@ -462,35 +536,8 @@ export default async function NegotiationDetailPage({
         </div>
       </Card>
 
-      {isActive ? (
-        <NegotiationWorkbench
-          action={recordNegotiationRound}
-          negotiationId={negotiation.id}
-          quantity={requirement.quantity}
-          unit={requirement.unit}
-          productName={requirement.productName}
-          supplierName={supplier.name}
-          contactName={supplier.contactName}
-          gstRateBp={negotiation.currentGstRateBp}
-          gstIncluded={negotiation.currentGstIncluded}
-          maxUnitPaise={negotiation.maxUnitPaise}
-          initialLandedTotalPaise={quote.landedTotalPaise}
-          initialLandedUnitPaise={quote.landedUnitPaise}
-          current={{
-            unitPricePaise: negotiation.currentUnitPricePaise,
-            transportPaise: negotiation.currentTransportPaise,
-            packagingPaise: negotiation.currentPackagingPaise,
-            otherPaise: negotiation.currentOtherPaise,
-            deliveryDays: negotiation.currentDeliveryDays,
-            paymentTerms: negotiation.currentPaymentTerms,
-            creditDays: negotiation.currentCreditDays,
-            moq: negotiation.currentMoq,
-          }}
-          scenarios={scenarios}
-          canEdit={canWrite}
-        />
-      ) : null}
-
+      <div id="agreement">
+      {timing && (isActive || negotiation.status === "pending_approval") && <SourceNote>{timing}</SourceNote>}
       <Card
         title="Approval & policy gate"
         description="Final commercial agreements require policy checks before the requirement can move to approved."
@@ -559,36 +606,8 @@ export default async function NegotiationDetailPage({
               </div>
               {canWrite && requirementOpen ? (
                 <div className="stack-sm">
-                  {user.role === "owner" ? (
-                    <ActionForm
-                      action={submitAgreement}
-                      submitLabel="Approve agreement (Owner)"
-                    >
-                      <input type="hidden" name="negotiationId" value={negotiation.id} />
-                      {policyPreview.exceedsWalkAway ? (
-                        <Field
-                          label="Walk-away override reason"
-                          htmlFor="overrideReason"
-                          required
-                        >
-                          <input
-                            className="input"
-                            id="overrideReason"
-                            name="overrideReason"
-                            placeholder="Explain why you are approving above walk-away"
-                            required
-                          />
-                        </Field>
-                      ) : null}
-                      <Field label="Approval note" htmlFor="outcomeNote">
-                        <input
-                          className="input"
-                          id="outcomeNote"
-                          name="outcomeNote"
-                          defaultValue={negotiation.outcomeNote}
-                        />
-                      </Field>
-                    </ActionForm>
+                  {blocker ? <SourceNote>{blocker}</SourceNote> : user.role === "owner" ? (
+                    <AgreementSheet action={submitAgreement} terms={review} />
                   ) : null}
                   <div className="row">
                     <ActionForm
@@ -645,46 +664,14 @@ export default async function NegotiationDetailPage({
                 </SourceNote>
               ) : null}
 
-              {policyPreview.exceedsWalkAway && user.role !== "owner" ? (
+              {blocker ? <SourceNote>{blocker}</SourceNote> : policyPreview.exceedsWalkAway && user.role !== "owner" ? (
                 <div className="form-error" role="status" style={{ marginTop: 0 }}>
                   Current landed unit cost ({formatINR(negotiation.currentLandedUnitPaise)})
                   exceeds the walk-away limit ({formatINR(negotiation.maxUnitPaise ?? 0)}).
                   Record a lower offer or ask an owner to approve with an override reason.
                 </div>
               ) : (
-                <ActionForm
-                  action={submitAgreement}
-                  submitLabel={
-                    policyPreview.exceedsThreshold && user.role === "buyer"
-                      ? "Submit for owner approval"
-                      : "Approve agreement"
-                  }
-                >
-                  <input type="hidden" name="negotiationId" value={negotiation.id} />
-                  {policyPreview.exceedsWalkAway && user.role === "owner" ? (
-                    <Field
-                      label="Walk-away override reason"
-                      htmlFor="overrideReason"
-                      required
-                    >
-                      <input
-                        className="input"
-                        id="overrideReason"
-                        name="overrideReason"
-                        placeholder="Required because landed unit cost exceeds walk-away limit"
-                        required
-                      />
-                    </Field>
-                  ) : null}
-                  <Field label="Agreement note" htmlFor="outcomeNote">
-                    <input
-                      className="input"
-                      id="outcomeNote"
-                      name="outcomeNote"
-                      placeholder="Final agreed delivery, packing, or credit notes"
-                    />
-                  </Field>
-                </ActionForm>
+                <AgreementSheet action={submitAgreement} terms={review} />
               )}
 
               <div className="row">
@@ -703,6 +690,7 @@ export default async function NegotiationDetailPage({
           ) : null}
         </div>
       </Card>
+      </div>
     </div>
   );
 }

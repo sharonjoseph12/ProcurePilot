@@ -3,7 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { getDb } from "@/lib/db";
 import { outreach, outreachFollowUps, requirements, suppliers } from "@/lib/db/schema";
 import { canRecordOutreachFollowUp, OUTREACH_TRANSITIONS } from "@/lib/outreach";
@@ -39,98 +39,52 @@ export async function draftOutreach(
     .get();
   if (!requirement) return actionError("Requirement not found.");
 
-  const supplier = db
-    .select()
-    .from(suppliers)
-    .where(and(eq(suppliers.orgId, user.orgId), eq(suppliers.id, data.supplierId)))
-    .get();
-  if (!supplier) return actionError("Supplier not found.", { supplierId: "Choose a supplier." });
+  if (["closed", "cancelled"].includes(requirement.status)) {
+    return actionError("Choose an open requirement to request quotations.");
+  }
+  const ids = [...new Set(formData.getAll("supplierId").map(String))];
+  if (!ids.length || ids.length > 25) return actionError("Choose 1 to 25 suppliers.");
 
-  const message = generateOutreachMessage({
-    orgName: user.orgName,
-    buyerName: user.name,
-    supplierName: supplier.name,
-    channel: data.channel,
-    requirement: {
-      productName: requirement.productName,
-      specs: requirement.specs,
-      quantity: requirement.quantity,
-      unit: requirement.unit,
-      deliveryBy: requirement.deliveryBy,
-      deliveryLocation: requirement.deliveryLocation,
-      qualityNotes: requirement.qualityNotes,
-    },
+  const error = db.transaction((tx) => {
+    const selected = tx.select().from(suppliers)
+      .where(and(eq(suppliers.orgId, user.orgId), inArray(suppliers.id, ids))).all();
+    if (selected.length !== ids.length) return "Supplier not found. Check your selection.";
+    const existing = tx.select().from(outreach).where(and(
+      eq(outreach.orgId, user.orgId), eq(outreach.requirementId, requirement.id),
+      inArray(outreach.supplierId, ids),
+    )).all();
+    if (existing.length && (ids.length > 1 || existing[0]?.status !== "drafted")) {
+      return "A selected supplier already has a thread. Refresh and review the existing drafts.";
+    }
+
+    for (const supplier of selected) {
+      const message = generateOutreachMessage({
+        orgName: user.orgName, buyerName: user.name, supplierName: supplier.name,
+        channel: data.channel, requirement,
+      });
+      const id = existing[0]?.id ?? randomUUID();
+      if (existing[0]) {
+        tx.update(outreach).set({ channel: data.channel, message })
+          .where(and(eq(outreach.orgId, user.orgId), eq(outreach.id, id))).run();
+      } else {
+        tx.insert(outreach).values({
+          id, orgId: user.orgId, requirementId: requirement.id,
+          supplierId: supplier.id, channel: data.channel, message,
+          status: "drafted", createdAt: new Date().toISOString(),
+        }).run();
+      }
+      writeAudit(tx, {
+        orgId: user.orgId, userId: user.id,
+        action: existing[0] ? "outreach.redraft" : "outreach.create",
+        entityType: "outreach", entityId: id,
+        detail: { requirementId: requirement.id, supplierId: supplier.id, channel: data.channel },
+      });
+    }
   });
-
-  const existing = db
-    .select()
-    .from(outreach)
-    .where(
-      and(
-        eq(outreach.orgId, user.orgId),
-        eq(outreach.requirementId, data.requirementId),
-        eq(outreach.supplierId, data.supplierId),
-      ),
-    )
-    .get();
-
-  if (existing && existing.status !== "drafted") {
-    return actionError(
-      "This supplier has already been contacted for this requirement. Update the existing thread.",
-    );
-  }
-
-  const now = new Date().toISOString();
-  if (existing) {
-    db.transaction((tx) => {
-      tx.update(outreach)
-        .set({ channel: data.channel, message })
-        .where(and(eq(outreach.orgId, user.orgId), eq(outreach.id, existing.id)))
-        .run();
-      writeAudit(tx, {
-        orgId: user.orgId,
-        userId: user.id,
-        action: "outreach.redraft",
-        entityType: "outreach",
-        entityId: existing.id,
-        detail: {
-          requirementId: data.requirementId,
-          supplierId: data.supplierId,
-          channel: data.channel,
-        },
-      });
-    });
-  } else {
-    const id = randomUUID();
-    db.transaction((tx) => {
-      tx.insert(outreach)
-        .values({
-          id,
-          orgId: user.orgId,
-          requirementId: data.requirementId,
-          supplierId: data.supplierId,
-          channel: data.channel,
-          message,
-          status: "drafted",
-          createdAt: now,
-        })
-        .run();
-      writeAudit(tx, {
-        orgId: user.orgId,
-        userId: user.id,
-        action: "outreach.create",
-        entityType: "outreach",
-        entityId: id,
-        detail: {
-          requirementId: data.requirementId,
-          supplierId: data.supplierId,
-          channel: data.channel,
-        },
-      });
-    });
-  }
-
+  if (error) return actionError(error);
+  revalidatePath("/app/inbox");
   revalidatePath(`/app/requirements/${data.requirementId}`);
+  if (ids.length > 1) redirect(`/app/inbox?view=conversations&requirement=${requirement.id}`);
   redirect(`/app/requirements/${data.requirementId}`);
 }
 

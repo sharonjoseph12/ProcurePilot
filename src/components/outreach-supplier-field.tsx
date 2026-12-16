@@ -1,33 +1,27 @@
 "use client";
 
 import { useState } from "react";
-import { Field } from "./ui";
 
 type SupplierOption = { id: string; name: string; evidence: string };
 
 export function OutreachSupplierField({ options }: { options: SupplierOption[] }) {
-  const [supplierId, setSupplierId] = useState("");
-  const selected = options.find((option) => option.id === supplierId);
-
+  const [selected, setSelected] = useState<string[]>([]);
   return (
-    <Field label="Supplier" htmlFor="outreachSupplier" required>
-      <select
-        className="select"
-        id="outreachSupplier"
-        name="supplierId"
-        value={selected?.id ?? ""}
-        onChange={(event) => setSupplierId(event.target.value)}
-        aria-describedby="outreachSupplierEvidence"
-        required
-      >
-        <option value="" disabled>Choose a supplier</option>
-        {options.map(({ id, name }) => (
-          <option key={id} value={id}>{name}</option>
+    <fieldset className="supplier-picker">
+      <legend>Suppliers</legend>
+      <div className="supplier-options">
+        {options.map(({ id, name, evidence }) => (
+          <label key={id}>
+            <input type="checkbox" name="supplierId" value={id}
+              checked={selected.includes(id)}
+              disabled={selected.length >= 25 && !selected.includes(id)}
+              onChange={event => setSelected(event.target.checked
+                ? [...selected, id] : selected.filter(value => value !== id))} />
+            <span><strong>{name}</strong><span className="meta">{evidence}</span></span>
+          </label>
         ))}
-      </select>
-      <p className="hint" id="outreachSupplierEvidence" aria-live="polite">
-        {selected?.evidence ?? "Suppliers with prior orders for this product or matching categories appear first."}
-      </p>
-    </Field>
+      </div>
+      <p className="hint" aria-live="polite">{selected.length} of 25 selected. Each supplier gets a private draft. Review before sending.</p>
+    </fieldset>
   );
 }

@@ -3,6 +3,7 @@ import { getTableColumns } from "drizzle-orm";
 import { getDb } from "./db";
 import {
   auditLog,
+  priceHistory,
   deliveries,
   documentUploads,
   inboundMessages,
@@ -26,6 +27,7 @@ import {
   users,
   type Role,
 } from "./db/schema";
+import { buyerOutcomes } from "./buyer-outcomes";
 import { todayIST } from "./format";
 import { parseCreditDays, type PastSupplierNegotiation } from "./negotiation";
 import { computeVerifiedSupplierMetrics } from "./purchase";
@@ -68,26 +70,35 @@ export function getQuotesForRequirement(orgId: string, requirementId: string) {
       supplierVerification: suppliers.verification,
     })
     .from(quotes)
-    .innerJoin(suppliers, eq(suppliers.id, quotes.supplierId))
+    .innerJoin(suppliers, and(eq(suppliers.orgId, orgId), eq(suppliers.id, quotes.supplierId)))
     .where(and(eq(quotes.orgId, orgId), eq(quotes.requirementId, requirementId)))
     .orderBy(quotes.landedUnitPaise)
     .all();
 }
 
-export function getBenchmarkObservations(orgId: string, productKey: string) {
+export function getBenchmarkObservations(orgId: string, productKey: string, unit?: string) {
+  return getBenchmarkEvidence(orgId, productKey, unit).map(({unitPaise, date}) => ({unitPaise, date}));
+}
+
+export function getBenchmarkEvidence(orgId: string, productKey: string, unit?: string) {
   const db = getDb();
   const quoteRows = db
     .select({
       quoteId: quotes.id,
+      supplier: suppliers.name,
+      requirementId: requirements.id,
       unitPaise: quotes.landedUnitPaise,
       date: quotes.createdAt,
     })
     .from(quotes)
+    .innerJoin(suppliers, and(eq(suppliers.id, quotes.supplierId), eq(suppliers.orgId, orgId)))
     .innerJoin(requirements, eq(requirements.id, quotes.requirementId))
     .where(
       and(
         eq(quotes.orgId, orgId),
         eq(requirements.productKey, productKey),
+        eq(requirements.orgId, orgId),
+        unit ? eq(sql`lower(${requirements.unit})`, unit.toLowerCase()) : undefined,
         ne(requirements.status, "cancelled"),
       ),
     )
@@ -97,7 +108,9 @@ export function getBenchmarkObservations(orgId: string, productKey: string) {
     .select({
       quoteId: negotiations.quoteId,
       unitPaise: purchaseOrders.landedUnitPaise,
-      date: purchaseOrders.createdAt,
+      date: sql<string>`coalesce(${purchaseOrders.issuedAt}, ${purchaseOrders.createdAt})`,
+      orderId: purchaseOrders.id,
+      poNumber: purchaseOrders.poNumber,
     })
     .from(purchaseOrders)
     .innerJoin(negotiations, eq(negotiations.id, purchaseOrders.negotiationId))
@@ -105,18 +118,26 @@ export function getBenchmarkObservations(orgId: string, productKey: string) {
       and(
         eq(purchaseOrders.orgId, orgId),
         eq(purchaseOrders.productKey, productKey),
+        eq(negotiations.orgId, orgId),
+        unit ? eq(sql`lower(${purchaseOrders.unit})`, unit.toLowerCase()) : undefined,
         sql`${purchaseOrders.status} in ('sent','acknowledged','partially_delivered','completed')`,
       ),
     )
     .all();
 
+  const imported = unit ? db.select({unitPaise: priceHistory.unitPaise, date: priceHistory.date, supplier: priceHistory.supplier})
+    .from(priceHistory).where(and(eq(priceHistory.orgId, orgId), eq(priceHistory.productKey, productKey),
+      eq(priceHistory.unit, unit.toLowerCase()))).all() : [];
   const poByQuote = new Map(poRows.map((p) => [p.quoteId, p]));
-  return quoteRows.map((q) => {
-    const po = poByQuote.get(q.quoteId);
-    return po
-      ? { unitPaise: po.unitPaise, date: po.date }
-      : { unitPaise: q.unitPaise, date: q.date };
-  });
+  return [
+    ...imported.map(row => ({ ...row, source: "Spreadsheet", href: null })),
+    ...quoteRows.map(q => {
+      const po = poByQuote.get(q.quoteId);
+      return po
+        ? { unitPaise: po.unitPaise, date: po.date, supplier: q.supplier, source: po.poNumber, href: `/app/orders/${po.orderId}` }
+        : { unitPaise: q.unitPaise, date: q.date, supplier: q.supplier, source: "Quote", href: `/app/requirements/${q.requirementId}#quotes` };
+    }),
+  ].sort((a,b) => b.date.localeCompare(a.date));
 }
 
 export function getSuppliers(orgId: string) {
@@ -163,10 +184,14 @@ export function getSupplierQuoteHistory(orgId: string, supplierId: string) {
       ...getTableColumns(quotes),
       requirementTitle: requirements.title,
       requirementId: requirements.id,
+      productKey: requirements.productKey,
+      specs: requirements.specs,
+      unit: requirements.unit,
+      quantity: requirements.quantity,
       productName: requirements.productName,
     })
     .from(quotes)
-    .innerJoin(requirements, eq(requirements.id, quotes.requirementId))
+    .innerJoin(requirements, and(eq(requirements.orgId, orgId), eq(requirements.id, quotes.requirementId)))
     .where(and(eq(quotes.orgId, orgId), eq(quotes.supplierId, supplierId)))
     .orderBy(desc(quotes.createdAt))
     .all();
@@ -229,7 +254,7 @@ export function getOutreachForRequirement(orgId: string, requirementId: string) 
       supplierEmail: suppliers.email,
     })
     .from(outreach)
-    .innerJoin(suppliers, eq(suppliers.id, outreach.supplierId))
+    .innerJoin(suppliers, and(eq(suppliers.orgId, orgId), eq(suppliers.id, outreach.supplierId)))
     .where(and(eq(outreach.orgId, orgId), eq(outreach.requirementId, requirementId)))
     .orderBy(desc(outreach.createdAt))
     .all();
@@ -247,6 +272,76 @@ export function getOutreachFollowUpsForRequirement(orgId: string, requirementId:
     .where(and(eq(outreachFollowUps.orgId, orgId), eq(outreach.requirementId, requirementId)))
     .orderBy(desc(outreachFollowUps.createdAt), desc(outreachFollowUps.id))
     .all();
+}
+
+export function getDeliveryQueue(orgId: string) {
+  const today = todayIST();
+  const openDeliveries = getDb()
+    .select({
+      id: purchaseOrders.id,
+      promisedDeliveryDate: purchaseOrders.promisedDeliveryDate,
+      outstanding: sql<number>`${purchaseOrders.quantity} - coalesce(sum(${deliveries.receivedQuantity}), 0)`,
+      reportedDelay: sql<number>`coalesce(max(${deliveries.delayReported}), 0)`,
+    })
+    .from(purchaseOrders)
+    .leftJoin(deliveries, and(eq(deliveries.poId, purchaseOrders.id), eq(deliveries.orgId, orgId)))
+    .where(and(
+      eq(purchaseOrders.orgId, orgId),
+      inArray(purchaseOrders.status, ["sent", "acknowledged", "partially_delivered"]),
+    ))
+    .groupBy(purchaseOrders.id)
+    .all();
+
+  const byOrder = new Map<string, {
+    status: "expected" | "delayed" | "undated";
+    outstanding: number;
+    reported: boolean;
+  }>();
+  let delayed = 0;
+  let expected = 0;
+  for (const delivery of openDeliveries) {
+    const { promisedDeliveryDate, outstanding } = delivery;
+    if (outstanding <= 0) continue;
+    const reported = delivery.reportedDelay > 0;
+    if (reported || (promisedDeliveryDate && promisedDeliveryDate < today)) {
+      delayed++;
+      byOrder.set(delivery.id, { status: "delayed", outstanding, reported });
+    } else {
+      if (promisedDeliveryDate) expected++;
+      byOrder.set(delivery.id, {
+        status: promisedDeliveryDate ? "expected" : "undated", outstanding, reported,
+      });
+    }
+  }
+  return { byOrder, delayed, expected };
+}
+
+export function getBuyerOutcomes(orgId: string) {
+  const db = getDb();
+  const inspected = db.select({
+    poId: inspections.poId,
+    units: sql<number>`sum(${inspections.inspectedQuantity})`.as("inspected_units"),
+  }).from(inspections).where(eq(inspections.orgId, orgId)).groupBy(inspections.poId).as("inspected");
+  const rows = db.select({
+    id: purchaseOrders.id, poNumber: purchaseOrders.poNumber, supplier: suppliers.name,
+    product: purchaseOrders.productName, poStatus: purchaseOrders.status,
+    quote: quotes.landedTotalPaise, orderedQuantity: purchaseOrders.quantity,
+    poTotalPaise: purchaseOrders.totalPaise, status: reconciliations.status,
+    receivedQuantity: reconciliations.receivedQuantity,
+    inspectedQuantity: sql<number>`coalesce(${inspected.units}, 0)`,
+    acceptedQuantity: reconciliations.acceptedQuantity, defectiveQuantity: reconciliations.defectiveQuantity,
+    invoicedQuantity: reconciliations.invoicedQuantity, invoicedTotalPaise: reconciliations.invoicedTotalPaise,
+  }).from(purchaseOrders)
+    .innerJoin(suppliers, and(eq(suppliers.orgId, orgId), eq(suppliers.id, purchaseOrders.supplierId)))
+    .innerJoin(reconciliations, and(eq(reconciliations.orgId, orgId), eq(reconciliations.poId, purchaseOrders.id)))
+    .leftJoin(inspected, eq(inspected.poId, purchaseOrders.id))
+    .leftJoin(negotiations, and(eq(negotiations.orgId, orgId), eq(negotiations.id, purchaseOrders.negotiationId)))
+    .leftJoin(quotes, and(eq(quotes.orgId, orgId), eq(quotes.id, negotiations.quoteId),
+      eq(quotes.supplierId, purchaseOrders.supplierId), eq(quotes.requirementId, purchaseOrders.requirementId)))
+    .where(and(eq(purchaseOrders.orgId, orgId), inArray(purchaseOrders.status,
+      ["sent", "acknowledged", "partially_delivered", "completed"])))
+    .orderBy(desc(purchaseOrders.completedAt), desc(purchaseOrders.createdAt)).all();
+  return buyerOutcomes(rows);
 }
 
 export function getDashboard(orgId: string) {
@@ -396,29 +491,9 @@ export function getDashboard(orgId: string) {
     )
     .get();
 
-  const today = todayIST();
-  const openDeliveries = db
-    .select({
-      promisedDeliveryDate: purchaseOrders.promisedDeliveryDate,
-      outstanding: sql<number>`${purchaseOrders.quantity} - coalesce(sum(${deliveries.receivedQuantity}), 0)`,
-      reportedDelay: sql<number>`coalesce(max(${deliveries.delayReported}), 0)`,
-    })
-    .from(purchaseOrders)
-    .leftJoin(deliveries, and(eq(deliveries.poId, purchaseOrders.id), eq(deliveries.orgId, orgId)))
-    .where(and(
-      eq(purchaseOrders.orgId, orgId),
-      inArray(purchaseOrders.status, ["sent", "acknowledged", "partially_delivered"]),
-    ))
-    .groupBy(purchaseOrders.id)
-    .all();
-
-  const delayedOrders = openDeliveries.filter((delivery) =>
-    delivery.reportedDelay > 0 ||
-    (delivery.outstanding > 0 && delivery.promisedDeliveryDate && delivery.promisedDeliveryDate < today),
-  ).length;
-  const expectedDeliveries = openDeliveries.filter((delivery) =>
-    delivery.outstanding > 0 && delivery.promisedDeliveryDate && delivery.promisedDeliveryDate >= today,
-  ).length;
+  const deliveryQueue = getDeliveryQueue(orgId);
+  const delayedOrders = deliveryQueue.delayed;
+  const expectedDeliveries = deliveryQueue.expected;
 
   const recentOrders = db
     .select({
@@ -437,6 +512,16 @@ export function getDashboard(orgId: string) {
     .orderBy(desc(purchaseOrders.updatedAt))
     .limit(5)
     .all();
+
+  const supplierSpend = db.select({
+    id: suppliers.id, name: suppliers.name, orders: count(),
+    total: sql<number>`sum(${purchaseOrders.totalPaise})`,
+  }).from(purchaseOrders)
+    .innerJoin(suppliers, and(eq(suppliers.id, purchaseOrders.supplierId), eq(suppliers.orgId, orgId)))
+    .where(and(eq(purchaseOrders.orgId, orgId),
+      inArray(purchaseOrders.status, ["sent","acknowledged","partially_delivered","completed"])))
+    .groupBy(suppliers.id, suppliers.name)
+    .orderBy(desc(sql`sum(${purchaseOrders.totalPaise})`), asc(suppliers.name)).all();
 
   const supplierPerformance = db
     .select({
@@ -475,6 +560,7 @@ export function getDashboard(orgId: string) {
     negotiationItems,
     recentOrders,
     supplierPerformance,
+    supplierSpend,
     activity,
   };
 }
@@ -483,6 +569,23 @@ export function getNegotiations(orgId: string, limit?: number) {
   const query = getDb()
     .select({
       ...getTableColumns(negotiations),
+      requirementStatus: requirements.status,
+      deliveryBy: requirements.deliveryBy,
+      validity: quotes.validity,
+      quoteMoq: quotes.moq,
+      quoteDeliveryDays: quotes.deliveryDays,
+      supplierRound: negotiationRounds.roundNumber,
+      revisedTotal: negotiationRounds.landedTotalPaise,
+      revisedUnit: negotiationRounds.landedUnitPaise,
+      revisedMoq: negotiationRounds.moq,
+      revisedDeliveryDays: negotiationRounds.deliveryDays,
+      pendingReply: sql<string | null>`(
+        select m.id from inbound_messages m
+        where m.org_id = ${orgId} and m.status = 'pending_review'
+        and m.requirement_id = ${negotiations.requirementId}
+        and m.supplier_id = ${negotiations.supplierId}
+        order by m.received_at desc, m.id desc limit 1
+      )`,
       requirementTitle: requirements.title,
       productName: requirements.productName,
       quantity: requirements.quantity,
@@ -492,9 +595,18 @@ export function getNegotiations(orgId: string, limit?: number) {
       initialLandedTotalPaise: quotes.landedTotalPaise,
     })
     .from(negotiations)
-    .innerJoin(requirements, eq(requirements.id, negotiations.requirementId))
-    .innerJoin(suppliers, eq(suppliers.id, negotiations.supplierId))
-    .innerJoin(quotes, eq(quotes.id, negotiations.quoteId))
+    .innerJoin(requirements, and(eq(requirements.orgId, orgId), eq(requirements.id, negotiations.requirementId)))
+    .innerJoin(suppliers, and(eq(suppliers.orgId, orgId), eq(suppliers.id, negotiations.supplierId)))
+    .innerJoin(quotes, and(eq(quotes.orgId, orgId), eq(quotes.id, negotiations.quoteId)))
+    .leftJoin(negotiationRounds, and(
+      eq(negotiationRounds.orgId, orgId),
+      eq(negotiationRounds.negotiationId, negotiations.id),
+      eq(negotiationRounds.roundNumber, sql`(
+        select max(r.round_number) from negotiation_rounds r
+        where r.org_id = ${orgId} and r.negotiation_id = ${negotiations.id}
+        and r.actor = 'supplier' and r.kind = 'supplier_offer'
+      )`),
+    ))
     .where(eq(negotiations.orgId, orgId))
     .orderBy(desc(negotiations.updatedAt));
   return limit ? query.limit(limit).all() : query.all();
@@ -503,11 +615,17 @@ export function getNegotiations(orgId: string, limit?: number) {
 export function getNegotiationsForRequirement(orgId: string, requirementId: string) {
   return getDb()
     .select({
+      latestKind: negotiationRounds.kind,
       ...getTableColumns(negotiations),
       supplierName: suppliers.name,
     })
     .from(negotiations)
-    .innerJoin(suppliers, eq(suppliers.id, negotiations.supplierId))
+    .leftJoin(negotiationRounds, and(
+      eq(negotiationRounds.orgId, orgId),
+      eq(negotiationRounds.negotiationId, negotiations.id),
+      eq(negotiationRounds.roundNumber, negotiations.roundCount),
+    ))
+    .innerJoin(suppliers, and(eq(suppliers.orgId, orgId), eq(suppliers.id, negotiations.supplierId)))
     .where(
       and(
         eq(negotiations.orgId, orgId),
@@ -516,6 +634,17 @@ export function getNegotiationsForRequirement(orgId: string, requirementId: stri
     )
     .orderBy(desc(negotiations.updatedAt))
     .all();
+}
+
+export function getPendingReply(orgId: string, id: string, supplierId: string, requirementId: string) {
+  const source = getDb().select({
+    id: inboundMessages.id, channel: inboundMessages.channel, sender: inboundMessages.senderAddress,
+    receivedAt: inboundMessages.receivedAt, body: inboundMessages.body, requirementId: inboundMessages.requirementId,
+  }).from(inboundMessages).where(and(
+    eq(inboundMessages.orgId, orgId), eq(inboundMessages.id, id),
+    eq(inboundMessages.supplierId, supplierId), eq(inboundMessages.status, "pending_review"),
+  )).get();
+  return source && (source.requirementId === null || source.requirementId === requirementId) ? source : null;
 }
 
 export function getNegotiationDetail(orgId: string, id: string) {
@@ -603,8 +732,8 @@ export function getSupplierNegotiationHistory(
       initialPaymentTerms: quotes.paymentTerms,
     })
     .from(negotiations)
-    .innerJoin(requirements, eq(requirements.id, negotiations.requirementId))
-    .innerJoin(quotes, eq(quotes.id, negotiations.quoteId))
+    .innerJoin(requirements, and(eq(requirements.id, negotiations.requirementId), eq(requirements.orgId, orgId)))
+    .innerJoin(quotes, and(eq(quotes.id, negotiations.quoteId), eq(quotes.orgId, orgId)))
     .where(
       and(
         eq(negotiations.orgId, orgId),
@@ -733,7 +862,15 @@ export function getPurchaseOrderDetail(orgId: string, id: string) {
         .get()
     : null;
 
+  const original = db.select({ total: quotes.landedTotalPaise, createdAt: quotes.createdAt })
+    .from(negotiations)
+    .innerJoin(quotes, and(eq(quotes.orgId, orgId), eq(quotes.id, negotiations.quoteId),
+      eq(quotes.requirementId, po.requirementId), eq(quotes.supplierId, po.supplierId)))
+    .where(and(eq(negotiations.orgId, orgId), eq(negotiations.id, po.negotiationId)))
+    .get();
+
   return {
+    original,
     po,
     org,
     supplier,
@@ -839,7 +976,7 @@ export function getUnreadNotificationCount(orgId: string, role: Role = "buyer"):
   return row?.value ?? 0;
 }
 
-export function getInboxData(orgId: string, role: Role = "buyer") {
+export function getInboxData(orgId: string, role: Role = "buyer", reply?: string) {
   const db = getDb();
   const notifCond =
     role === "owner"
@@ -860,6 +997,8 @@ export function getInboxData(orgId: string, role: Role = "buyer") {
   const inboundRows = db
     .select({
       ...getTableColumns(inboundMessages),
+      linkedNegotiationId: negotiationRounds.negotiationId,
+      linkedRound: negotiationRounds.roundNumber,
       supplierName: suppliers.name,
       documentFileName: documentUploads.fileName,
       documentStatus: documentUploads.status,
@@ -868,9 +1007,10 @@ export function getInboxData(orgId: string, role: Role = "buyer") {
       documentWarningText: documentUploads.warningText,
     })
     .from(inboundMessages)
-    .leftJoin(suppliers, eq(suppliers.id, inboundMessages.supplierId))
-    .leftJoin(documentUploads, eq(documentUploads.id, inboundMessages.documentId))
-    .where(eq(inboundMessages.orgId, orgId))
+    .leftJoin(suppliers, and(eq(suppliers.orgId, orgId), eq(suppliers.id, inboundMessages.supplierId)))
+    .leftJoin(negotiationRounds, and(eq(negotiationRounds.orgId, orgId), eq(negotiationRounds.inboundId, inboundMessages.id)))
+    .leftJoin(documentUploads, and(eq(documentUploads.orgId, orgId), eq(documentUploads.id, inboundMessages.documentId)))
+    .where(and(eq(inboundMessages.orgId, orgId), reply ? eq(inboundMessages.id, reply) : undefined))
     .orderBy(
       asc(sql`case when ${inboundMessages.status} = 'pending_review' then 0 else 1 end`),
       desc(inboundMessages.receivedAt),
@@ -1050,4 +1190,9 @@ export function getOriginalDocument(orgId: string, id: string) {
     .from(documentUploads)
     .where(and(eq(documentUploads.orgId, orgId), eq(documentUploads.id, id)))
     .get();
+}
+
+export function recentPriceImports(orgId: string) {
+  return getDb().select().from(priceHistory).where(eq(priceHistory.orgId, orgId))
+    .orderBy(desc(priceHistory.createdAt), desc(priceHistory.date)).limit(50).all();
 }

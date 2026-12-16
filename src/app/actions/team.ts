@@ -113,11 +113,12 @@ export async function inviteTeamMember(
 
   const inviteUrl = `/invite/${rawToken}`;
   let emailed = false;
-  const channels = getChannelStatus();
+  const channels = getChannelStatus(user.orgId);
   const appBase = process.env.APP_BASE_URL?.trim();
   if (channels.email.configured && appBase) {
     const fullLink = `${appBase.replace(/\/$/, "")}${inviteUrl}`;
     const res = await sendChannelDispatch({
+      orgId: user.orgId,
       channel: "email",
       recipient: email,
       subject: `You are invited to ${user.orgName} on ProcurePilot`,

@@ -47,10 +47,12 @@ export function RequirementComposer({
   action,
   mode,
   initial,
+  quoted = false,
 }: {
   action: (state: ActionState, formData: FormData) => Promise<ActionState>;
   mode: "create" | "edit";
   initial?: RequirementInitial;
+  quoted?: boolean;
 }) {
   const [form, setForm] = useState({
     title: initial?.title ?? "",
@@ -83,10 +85,10 @@ export function RequirementComposer({
     setForm((current) => ({
       ...current,
       title: parsed.title || current.title,
-      productName: parsed.productName || current.productName,
+      productName: quoted ? current.productName : parsed.productName || current.productName,
       specs: parsed.specs || current.specs,
-      quantity: parsed.quantity ? String(parsed.quantity) : current.quantity,
-      unit: parsed.unit || current.unit,
+      quantity: quoted ? current.quantity : parsed.quantity ? String(parsed.quantity) : current.quantity,
+      unit: quoted ? current.unit : parsed.unit || current.unit,
       targetUnitPrice: parsed.targetUnitPaise
         ? paiseToRupeeInput(parsed.targetUnitPaise)
         : current.targetUnitPrice,
@@ -188,6 +190,7 @@ export function RequirementComposer({
             className="input"
             id="productName"
             name="productName"
+            readOnly={quoted}
             value={form.productName}
             onChange={(event) => update("productName", event.target.value)}
             required
@@ -212,17 +215,20 @@ export function RequirementComposer({
             className="input"
             id="quantity"
             name="quantity"
+            readOnly={quoted}
             inputMode="numeric"
             value={form.quantity}
             onChange={(event) => update("quantity", event.target.value)}
             required
           />
         </Field>
+        {quoted && <input type="hidden" name="unit" value={form.unit} />}
         <Field label="Unit" htmlFor="unit" required>
           <select
             className="select"
             id="unit"
             name="unit"
+            disabled={quoted}
             value={form.unit}
             onChange={(event) => update("unit", event.target.value)}
           >

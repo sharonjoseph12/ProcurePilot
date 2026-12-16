@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 import { and, eq } from "drizzle-orm";
 import { actionError, type ActionState } from "@/lib/action-state";
 import { getDb } from "@/lib/db";
-import { requirements, suppliers } from "@/lib/db/schema";
+import { documentUploads, requirements, suppliers } from "@/lib/db/schema";
 import { computeLandedCost } from "@/lib/money";
 import { checkRequirementAcceptsQuotes, insertQuoteRecord } from "@/lib/quote-write";
 import { requireUser } from "@/lib/session";
@@ -68,7 +68,15 @@ export async function createQuote(
 
   const docId = String(formData.get("documentId") ?? "").trim();
 
-  db.transaction((tx) => {
+  const recorded = db.transaction((tx) => {
+    if (docId) {
+      const doc = tx.select({ supplier: documentUploads.supplierId, linked: documentUploads.linkedEntityId,
+        status: documentUploads.status }).from(documentUploads).where(and(
+          eq(documentUploads.orgId, user.orgId), eq(documentUploads.id, docId),
+          eq(documentUploads.requirementId, requirement.id), eq(documentUploads.kind, "quote"),
+        )).get();
+      if (!doc || doc.linked || doc.status === "confirmed" || (doc.supplier && doc.supplier !== supplier.id)) return false;
+    }
     insertQuoteRecord(tx, {
       orgId: user.orgId,
       userId: user.id,
@@ -90,7 +98,9 @@ export async function createQuote(
       documentId: docId || null,
       auditAction: "quote.create",
     });
+    return true;
   });
+  if (!recorded) return actionError("The attachment is unavailable, already used or belongs to a different quote. Review the file before saving.");
 
   revalidatePath("/app");
   revalidatePath("/app/requirements");

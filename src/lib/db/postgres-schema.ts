@@ -354,6 +354,7 @@ export const pgNegotiationRounds = pgTable(
     negotiationId: text("negotiation_id")
       .notNull()
       .references(() => pgNegotiations.id, { onDelete: "cascade" }),
+    inboundId: text("inbound_id").references(() => pgInboundMessages.id, { onDelete: "restrict" }),
     roundNumber: integer("round_number").notNull(),
     actor: text("actor").$type<RoundActor>().notNull(),
     kind: text("kind").$type<RoundKind>().notNull(),
@@ -380,6 +381,7 @@ export const pgNegotiationRounds = pgTable(
   },
   (table) => [
     index("rounds_org_neg_idx").on(table.orgId, table.negotiationId, table.roundNumber),
+    uniqueIndex("rounds_inbound_idx").on(table.orgId, table.inboundId),
     uniqueIndex("rounds_neg_num_idx").on(table.negotiationId, table.roundNumber),
   ],
 );
@@ -609,6 +611,7 @@ export const pgInboundMessages = pgTable(
       .notNull()
       .references(() => pgOrganizations.id, { onDelete: "cascade" }),
     channel: text("channel").$type<IntegrationChannel>().notNull(),
+    requirementId: text("requirement_id").references(() => pgRequirements.id, { onDelete: "set null" }),
     externalMessageId: text("external_message_id").notNull(),
     senderAddress: text("sender_address").notNull(),
     supplierId: text("supplier_id").references(() => pgSuppliers.id, {
@@ -704,7 +707,21 @@ export const pgAuditLog = pgTable(
   (table) => [index("audit_org_created_idx").on(table.orgId, table.createdAt)],
 );
 
+export const pgPriceHistory = pgTable("price_history", {
+  id: text("id").primaryKey(),
+  orgId: text("org_id").notNull().references(() => pgOrganizations.id, { onDelete: "cascade" }),
+  createdBy: text("created_by").notNull().references(() => pgUsers.id),
+  product: text("product").notNull(),
+  productKey: text("product_key").notNull(),
+  unit: text("unit").notNull(),
+  unitPaise: bigint("unit_paise", { mode: "number" }).notNull(),
+  supplier: text("supplier").notNull(),
+  date: text("date").notNull(),
+  createdAt: text("created_at").notNull(),
+}, t => [uniqueIndex("price_history_observation").on(t.orgId,t.productKey,t.unit,t.supplier,t.date,t.unitPaise)]);
+
 export const pgSchema = {
+  priceHistory: pgPriceHistory,
   organizations: pgOrganizations,
   users: pgUsers,
   sessions: pgSessions,
@@ -737,6 +754,7 @@ export const pgSchema = {
 export const PG_TABLE_ORDER = [
   "organizations",
   "users",
+  "price_history",
   "sessions",
   "login_attempts",
   "invitations",
@@ -748,7 +766,6 @@ export const PG_TABLE_ORDER = [
   "outreach_follow_ups",
   "quotes",
   "negotiations",
-  "negotiation_rounds",
   "purchase_orders",
   "deliveries",
   "inspections",
@@ -756,6 +773,7 @@ export const PG_TABLE_ORDER = [
   "reconciliations",
   "document_uploads",
   "inbound_messages",
+  "negotiation_rounds",
   "outbound_messages",
   "notifications",
   "audit_log",

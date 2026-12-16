@@ -67,9 +67,54 @@ outreach, with every figure recomputed from stored data.
 
 - **Done** Workspace supplier search and evidence-backed sourcing before quote outreach (PRD §6.2, spec `008`).
 - **Done** Record buyer-initiated follow-up attempts on unanswered outreach threads (PRD §6.2, spec `009`).
+- **Done** Link expected deliveries, delays and open discrepancies to filtered orders with outstanding quantities (spec `011`).
 - **Done** Improve the two-color workspace and surface dated supplier delivery evidence, expected deliveries and linked supplier delay notices (PRD §6.10 and §11, spec `010`).
 - **Pending provider selection** Public supplier discovery through an approved sourcing integration (PRD §6.2).
 
 ## Explicitly Out of Scope (all phases unless re-approved)
 Autonomous payments, fully autonomous purchasing, ERP replacement, supplier marketplace, and
 predictive models without representative data. See PRD §14.
+
+## Spec 012 · Channel workspace
+
+Shared section navigation, signed WaCRM and Resend intake and buyer-controlled replies passed local verification. Exit requires live receipt, duplicate handling and approved delivery checks under T005 in `specs/012-channel-workspace/tasks.md`.
+
+## Spec 013 · Local negotiation drafting
+
+Competition requirement independent of hosted provider verification. Exit requires real loopback inference, protected terms, explicit fallback, project checks and restart instructions.
+
+## Spec 014 · Competition tools
+
+See `specs/014-competition-tools/tasks.md` for offline voice, supplier memory, scenario replay, verified savings and privacy.
+
+## Spec 015 · Workspace insights
+
+Reviewable imports, local English OCR and visual procurement comparisons. See `specs/015-workspace-insights/tasks.md`.
+
+## Post-roadmap 016 · Offer review
+
+Exit when excluded prices cannot win or be approved, comparisons explain total cost and recovery, and checks pass. See `specs/016-offer-review/`.
+
+## Post-roadmap 017 · Supplier conversations
+
+Exit when the buyer can prepare individual drafts in batches, review supplier threads and act on replies without ambiguous matches or automatic dispatch. See `specs/017-supplier-conversations/`.
+
+## Post-roadmap 018 · Agreement review
+
+Exit when stale direct and negotiated agreements cannot write, owners can review overrides, and verification passes. See `specs/018-agreement-review/`.
+
+## Post-roadmap 019 · Buyer outcomes
+
+Exit when open billing checks are ranked, owner results are traceable and a buyer can prepare a clarification from recorded evidence. See `specs/019-buyer-outcomes/`.
+
+## 020 · Negotiation focus
+
+Exit when active negotiations distinguish proposals from offers, explain the next action, and reject stale rounds.
+
+## 021 · Buying queue
+
+Exit when buyers can prioritize active negotiations using supplier-backed totals and see deadlines and original pending replies.
+
+## 022 · Reply revisions
+
+Exit when one reviewed reply records one traceable supplier offer without approval or duplicate conversion.

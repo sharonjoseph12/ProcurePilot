@@ -17,7 +17,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     <div className="sidebar-foot">
       <div className="workspace-account">
         <strong>{user.name}</strong>
-        <span className="meta">{user.email}</span>
+        {user.email.endsWith("@example.invalid") ? null : (
+          <span className="meta">{user.email}</span>
+        )}
       </div>
       <form action={logout}>
         <button className="link-button" type="submit">Sign out</button>
@@ -27,15 +29,17 @@ export default async function AppLayout({ children }: { children: React.ReactNod
 
   return (
     <div className="app-shell">
-      <aside className="sidebar">
+      <header className="workspace-top">
         <Logo href="/app" />
-        <div className="org-chip">
+        <div className="workspace-identity">
           <strong>{user.orgName}</strong>
-          <span className="workspace-role">{user.role}</span>
+          <span className="meta">{user.role}</span>
         </div>
-        <NavLinks unreadInboxCount={unreadInboxCount} />
         {account}
-      </aside>
+      </header>
+      <div className="workspace-dock">
+        <NavLinks unreadInboxCount={unreadInboxCount} />
+      </div>
       <MobileWorkspaceNav
         logo={<Logo href="/app" />}
         account={account}

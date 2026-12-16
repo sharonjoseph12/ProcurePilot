@@ -125,3 +125,38 @@ read access and the repository permissions needed to back up and tag a snapshot.
 5. Rehearse readiness loss and a backup older than 24 hours. Confirm alert delivery within five
    minutes for each case. Record seven days of scheduled backup freshness and have a second
    operator deploy and locate a verified snapshot from this runbook.
+
+## Supplier channels
+
+Set APP_BASE_URL to the public HTTPS origin. In Settings → Integrations, copy the workspace ID and the endpoint ending in `/api/webhooks/inbound`. Keep provider keys and signing secrets in server configuration. The custom forwarding token is separate. Preserve raw request bodies and signature headers at the reverse proxy and keep the clock synchronized within five minutes.
+
+### Direct Meta WhatsApp
+
+Use the intended workspace ID for WHATSAPP_ORG_ID. Set WHATSAPP_ACCESS_TOKEN, WHATSAPP_PHONE_NUMBER_ID and WHATSAPP_APP_SECRET from the [Meta dashboard](https://developers.facebook.com/apps/). Save the same phone ID in workspace settings. Generate a private WHATSAPP_VERIFY_TOKEN once and enter the same string in the [Meta webhook configuration](https://developers.facebook.com/docs/graph-api/webhooks/getting-started). Subscribe to incoming messages. Keep secrets in server configuration.
+
+### WhatsApp through WaCRM
+
+1. Connect the WhatsApp Business number to [WaCRM](https://github.com/ArnasDon/wacrm) through Meta. Use a dedicated procurement account since incoming events can include unknown senders. Self-hosting still incurs infrastructure costs and [Meta pricing](https://business.whatsapp.com/products/platform-pricing) applies.
+2. Set WACRM_BASE_URL to the HTTPS origin and WACRM_ORG_ID to the ProcurePilot workspace ID. Set WACRM_API_KEY with contacts:read and messages:send. Use the WaCRM account ID from GET /api/v1/me for WACRM_ACCOUNT_ID.
+3. With separate webhooks:manage access, register the ProcurePilot endpoint via POST /api/v1/webhooks with `{"url":"https://your-host/api/webhooks/inbound","events":["message.received"]}`. Save the returned secret as WACRM_WEBHOOK_SECRET. See the [WaCRM API](https://github.com/ArnasDon/wacrm/blob/main/docs/public-api.md).
+4. WaCRM takes precedence over direct Meta dispatch for the configured workspace. Avoid registering duplicate feeds. Only text sending is implemented. For a reply use an open 24-hour customer service window. Initiating contact outside that window requires an approved template through another supported interface.
+
+### Email through Resend
+
+1. Verify the sending domain and set EMAIL_FROM and RESEND_API_KEY. The key must also allow [received email retrieval](https://resend.com/docs/dashboard/receiving/get-email-content).
+2. Enable receiving on a dedicated address, save that address in Settings → Integrations and set RESEND_INBOUND_ORG_ID to the workspace ID. Supplier dispatch uses this address for Reply-To. RESEND_INBOUND_ORG_ID also limits outbound email and invitations to this workspace, even for send-only configurations.
+3. Subscribe the public endpoint to email.received and store the [signing secret](https://resend.com/docs/webhooks/verify-webhooks-requests) in RESEND_WEBHOOK_SECRET. Only mail addressed to the saved recipient is staged. Review original attachments or HTML in Resend.
+
+### Operator check
+
+Restart after configuration. Settings reflects configuration presence only. With approved test contacts, send a new text quote into each channel. Confirm one item per message in Inbox → Supplier replies, including after a signed replay. Check sender and terms before confirming the requirement. Inspect Outgoing and provider delivery logs for a buyer-approved reply. Provider acceptance alone does not prove delivery. Monitor failed deliveries, especially single-attempt WaCRM events. A 401 indicates invalid authentication or routing, 204 indicates an ignored event and 502 indicates provider lookup failure. Check provider history before retrying. No history sync runs automatically.
+
+## Spec 015 rollout
+
+Back up SQLite, then apply `drizzle/0007_price_history.sql` with `pnpm db:migrate` before starting the new service. The release must include `scripts/read-image.mjs`, Sharp, Tesseract.js and the packaged English language data. Scanned PDF rendering requires Poppler's `pdftoppm` on PATH. The app reads the first scanned page only. Verify the extracted values against the source. A failed or busy worker leaves manual review available. Ordinary embedded-text PDFs continue through the text parser.
+
+### Supplier reply revisions
+
+Back up SQLite, stop the existing service and run `pnpm db:migrate` on the configured database before deploying the revision editor. Migration `drizzle/0009_reply_revisions.sql` adds an optional foreign key and unique source index to negotiation rounds. Existing manual rounds remain unlinked. Restart the service after migration so cached connections see the column.
+
+In Inbox → Supplier replies, open a pending message matched to a known supplier. Choose Review revision beside its active requirement. Check the sender, billing unit, amount, carried charges and delivery date. Revisions keep the original tax treatment and expiry. Use the new quote form if these changed. Confirm the review and record it only for a genuine supplier offer. Verify the new ledger entry opens the original message and the message opens the same round. Agreement approval remains separate.

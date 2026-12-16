@@ -1,3 +1,4 @@
+import { agreementReview } from "@/lib/agreement-review";
 import { randomUUID } from "node:crypto";
 import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -191,7 +192,10 @@ describe("GET /api/orders/export", () => {
       specsNote: "",
     });
     const quote = db.select().from(schema.quotes).get()!;
+    const updated = db.select().from(schema.requirements).get()!;
+    const org = db.select().from(schema.organizations).get()!;
     await run(negotiations.submitAgreement, {
+      reviewVersion: agreementReview(updated, quote, null, org.approvalThresholdPaise, "owner", sup.name).version,
       quoteId: quote.id,
       overrideReason: "",
       outcomeNote: "",

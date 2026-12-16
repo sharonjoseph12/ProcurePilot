@@ -1,3 +1,5 @@
+import { and, inArray } from "drizzle-orm";
+import { buyingDecision, buyingQueue, deliveryRisk } from "@/lib/buying-queue";
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { createDb } from "@/lib/db";
@@ -222,6 +224,48 @@ describe("tenant-scoped queries", () => {
         })
         .run(),
     ).toThrow();
+  });
+
+  it("prioritizes expiring offers and distinguishes proposals from supplier prices", () => {
+    const today = "2026-12-15";
+    const item = { ...queries.getNegotiations(orgA)[0]!, validity: null, deliveryBy: null };
+    const proposal = { ...item, roundCount: 1, currentLandedTotalPaise: 1 };
+    expect(buyingDecision(proposal, today)).toMatchObject({ action: "Check response", total: 58_830_000 });
+    expect(buyingDecision({ ...item, validity: "2026-12-14" }, today).action).toBe("Renew quote");
+    const urgent = { ...item, validity: "2026-12-17" };
+    const lastDay = { ...item, deliveryBy: "2026-12-20", quoteDeliveryDays: 5 };
+    expect(buyingDecision(lastDay, today)).toMatchObject({ urgent: true, orderBy: today });
+    const rows = buyingQueue([item, proposal, urgent, { ...urgent, status: "agreed" }], today);
+    expect(rows[0]!.item).toBe(urgent);
+    expect(rows.at(-1)?.closed).toBe(true);
+    expect(buyingDecision({ ...item, supplierRound: 1, roundCount: 1, revisedTotal: 56_000_001 }, today).gap).toBe(1);
+  });
+
+  it("checks estimated arrival against the calendar deadline including year rollover", () => {
+    expect(deliveryRisk("2026-12-31", "2027-01-02", 2)).toBeNull();
+    expect(deliveryRisk("2026-12-31", "2027-01-02", 3)).toContain("after");
+    expect(deliveryRisk("2026-12-31", "2027-01-02", null)).toContain("Confirm");
+  });
+
+  it("only links pending messages matched to the supplier, requirement and workspace", ({ onTestFinished }) => {
+    onTestFinished(() => {
+      db.delete(schema.inboundMessages).where(and(
+        inArray(schema.inboundMessages.orgId, [orgA, orgB]),
+        inArray(schema.inboundMessages.id, ["other-org", "no-supplier", "no-request", "dismissed", "match"]),
+      )).run();
+    });
+    const message = { orgId: orgA, requirementId: requirementA, supplierId: supplierA,
+      channel: "email" as const, senderAddress: "test@example.invalid", receivedAt: now };
+    db.insert(schema.inboundMessages).values([
+      { ...message, id: "other-org", externalMessageId: "one", orgId: orgB },
+      { ...message, id: "no-supplier", externalMessageId: "two", supplierId: null },
+      { ...message, id: "no-request", externalMessageId: "three", requirementId: null },
+      { ...message, id: "dismissed", externalMessageId: "four", status: "dismissed" },
+    ]).run();
+    expect(queries.getNegotiations(orgA)[0]!.pendingReply).toBeNull();
+    db.insert(schema.inboundMessages).values({ ...message, id: "match", externalMessageId: "five" }).run();
+    const row = queries.getNegotiations(orgA)[0]!;
+    expect(buyingDecision(row, "2026-12-15").href).toBe("/app/inbox?view=messages&reply=match");
   });
 
   it("isolates purchase orders and enforces unique supplier invoice numbers", () => {

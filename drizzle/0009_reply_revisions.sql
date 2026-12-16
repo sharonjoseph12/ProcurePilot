@@ -1,0 +1,2 @@
+ALTER TABLE `negotiation_rounds` ADD `inbound_id` text REFERENCES inbound_messages(id);--> statement-breakpoint
+CREATE UNIQUE INDEX `rounds_inbound_idx` ON `negotiation_rounds` (`org_id`,`inbound_id`);

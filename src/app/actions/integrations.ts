@@ -3,10 +3,11 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { and, eq, isNull, ne } from "drizzle-orm";
+import { and, eq, isNull, ne, notInArray } from "drizzle-orm";
 import { actionError, IDLE, type ActionState } from "@/lib/action-state";
 import { writeAudit } from "@/lib/audit";
 import { getChannelStatus, sendChannelDispatch } from "@/lib/channels";
+import { readImage } from "@/lib/ocr";
 import { getDb } from "@/lib/db";
 import {
   documentUploads,
@@ -111,8 +112,9 @@ export async function extractDocumentForQuote(
     buffer,
   });
 
-  const pdfText =
-    validFile.mimeType === "application/pdf" ? extractTextFromPdfBuffer(buffer) : "";
+  const embedded = validFile.mimeType === "application/pdf" ? extractTextFromPdfBuffer(buffer) : "";
+  const ocrText = embedded.trim().length < 20 ? await readImage(buffer, validFile.mimeType) : "";
+  const pdfText = ocrText || embedded;
   const llmStatus = getLlmStatus();
 
   let provider: ExtractionProvider = "none";
@@ -120,8 +122,8 @@ export async function extractDocumentForQuote(
   let extractedText = pdfText;
   let parsed: ParsedQuote = parseQuote(pdfText, requirement.quantity);
 
-  if (pdfText.length >= 20) {
-    provider = "deterministic_pdf";
+  if (ocrText || pdfText.length >= 20) {
+    provider = ocrText ? "local_ocr" : "deterministic_pdf";
     status = parsed.unitPricePaise !== null ? "extracted" : "needs_review";
   }
 
@@ -137,15 +139,15 @@ export async function extractDocumentForQuote(
       parsed = llmResult.parsed;
       status = parsed.unitPricePaise !== null ? "extracted" : "needs_review";
     }
-  } else if (pdfText.length < 20 && !llmStatus.configured) {
+  } else if (!ocrText && pdfText.length < 20 && !llmStatus.configured) {
     provider = "none";
     status = "needs_review";
     parsed = {
       ...parsed,
       warnings: [
         validFile.mimeType.startsWith("image/")
-          ? "Image quotation staged without AI OCR (no GEMINI_API_KEY or OPENAI_API_KEY configured). Enter figures manually while reviewing the file."
-          : "No readable text stream found in PDF (likely a scanned PDF) and no AI OCR key is configured. Enter figures manually.",
+          ? "Local OCR could not read this image. Enter figures manually while reviewing the file."
+          : "Local OCR could not read the first page. Enter figures manually.",
       ],
     };
   }
@@ -243,8 +245,9 @@ export async function extractDocumentForInvoice(
     buffer,
   });
 
-  const pdfText =
-    validFile.mimeType === "application/pdf" ? extractTextFromPdfBuffer(buffer) : "";
+  const embedded = validFile.mimeType === "application/pdf" ? extractTextFromPdfBuffer(buffer) : "";
+  const ocrText = embedded.trim().length < 20 ? await readImage(buffer, validFile.mimeType) : "";
+  const pdfText = ocrText || embedded;
   const llmStatus = getLlmStatus();
 
   let provider: ExtractionProvider = "none";
@@ -255,8 +258,8 @@ export async function extractDocumentForInvoice(
     unitPricePaise: po.unitPricePaise,
   });
 
-  if (pdfText.length >= 20) {
-    provider = "deterministic_pdf";
+  if (ocrText || pdfText.length >= 20) {
+    provider = ocrText ? "local_ocr" : "deterministic_pdf";
     status =
       parsed.invoiceNumber && parsed.invoicedUnitPaise !== null && parsed.invoicedQuantity !== null
         ? "extracted"
@@ -278,15 +281,15 @@ export async function extractDocumentForInvoice(
           ? "extracted"
           : "needs_review";
     }
-  } else if (pdfText.length < 20 && !llmStatus.configured) {
+  } else if (!ocrText && pdfText.length < 20 && !llmStatus.configured) {
     provider = "none";
     status = "needs_review";
     parsed = {
       ...parsed,
       warnings: [
         validFile.mimeType.startsWith("image/")
-          ? "Invoice image staged without AI OCR (no GEMINI_API_KEY or OPENAI_API_KEY configured). Verify numbers from the file before saving."
-          : "No readable text found in PDF (likely a scanned PDF) and no AI OCR key is configured. Enter invoice values manually.",
+          ? "Local OCR could not read this image. Verify numbers from the file before saving."
+          : "Local OCR could not read the first page. Enter invoice values manually.",
       ],
     };
   }
@@ -368,8 +371,8 @@ export async function confirmInboundAsQuote(
     .where(and(eq(inboundMessages.orgId, user.orgId), eq(inboundMessages.id, data.inboundId)))
     .get();
   if (!inbound) return actionError("Inbound message not found.");
-  if (inbound.status === "confirmed") {
-    return actionError("This inbound message has already been converted to a quote.");
+  if (inbound.status !== "pending_review") {
+    return actionError("This reply was already reviewed.");
   }
 
   const requirement = db
@@ -399,7 +402,12 @@ export async function confirmInboundAsQuote(
 
   const now = new Date().toISOString();
 
-  db.transaction((tx) => {
+  const saved = db.transaction((tx) => {
+    const claim = tx.update(inboundMessages)
+      .set({ status: "confirmed", requirementId: requirement.id, supplierId: data.supplierId })
+      .where(and(eq(inboundMessages.orgId, user.orgId), eq(inboundMessages.id, inbound.id),
+        eq(inboundMessages.status, "pending_review"))).run();
+    if (!claim.changes) return false;
     insertQuoteRecord(tx, {
       orgId: user.orgId,
       userId: user.id,
@@ -424,14 +432,10 @@ export async function confirmInboundAsQuote(
       now,
     });
 
-    tx.update(inboundMessages)
-      .set({
-        status: "confirmed",
-        supplierId: data.supplierId,
-      })
-      .where(and(eq(inboundMessages.orgId, user.orgId), eq(inboundMessages.id, inbound.id)))
-      .run();
+    return true;
   });
+  if (!saved) return actionError("This reply was already reviewed.");
+  revalidatePath("/app/negotiations");
 
   revalidatePath("/app");
   revalidatePath("/app/inbox");
@@ -459,12 +463,13 @@ export async function dismissInboundMessage(
   if (!msg) return actionError("Inbound message not found.");
 
   const now = new Date().toISOString();
-  db.transaction((tx) => {
-    tx.update(inboundMessages)
+  const dismissed = db.transaction((tx) => {
+    const claim = tx.update(inboundMessages)
       .set({ status: "dismissed" })
-      .where(and(eq(inboundMessages.orgId, user.orgId), eq(inboundMessages.id, msg.id)))
+      .where(and(eq(inboundMessages.orgId, user.orgId), eq(inboundMessages.id, msg.id), eq(inboundMessages.status, "pending_review")))
       .run();
 
+    if (!claim.changes) return false;
     if (msg.documentId) {
       tx.update(documentUploads)
         .set({ status: "dismissed", updatedAt: now })
@@ -485,10 +490,39 @@ export async function dismissInboundMessage(
       entityType: "inbound_message",
       entityId: msg.id,
     });
+    return true;
   });
+  if (!dismissed) return actionError("This reply was already reviewed.");
+  revalidatePath("/app/negotiations");
 
   revalidatePath("/app/inbox");
   return IDLE;
+}
+
+function currentDispatch(orgId: string, request: {
+  entityType: string; entityId: string; channel: "email" | "whatsapp";
+  recipient: string; body: string; supplierId: string;
+}) {
+  const db = getDb();
+  const contact = request.channel === "email" ? suppliers.email : suppliers.phone;
+  const supplier = and(eq(suppliers.orgId, orgId), eq(suppliers.id, request.supplierId), eq(contact, request.recipient));
+  if (request.entityType === "outreach") {
+    return db.select({ id: outreach.id }).from(outreach)
+      .innerJoin(requirements, and(eq(requirements.orgId, orgId), eq(requirements.id, outreach.requirementId)))
+      .innerJoin(suppliers, and(supplier, eq(suppliers.id, outreach.supplierId)))
+      .where(and(eq(outreach.orgId, orgId), eq(outreach.id, request.entityId),
+        eq(outreach.channel, request.channel), eq(outreach.status, "drafted"),
+        eq(outreach.message, request.body), notInArray(requirements.status, ["closed", "cancelled"]))).get();
+  }
+  if (request.entityType !== "negotiation_round") return;
+  return db.select({ id: negotiationRounds.id }).from(negotiationRounds)
+    .innerJoin(negotiations, and(eq(negotiations.orgId, orgId), eq(negotiations.id, negotiationRounds.negotiationId)))
+    .innerJoin(requirements, and(eq(requirements.orgId, orgId), eq(requirements.id, negotiations.requirementId)))
+    .innerJoin(suppliers, and(supplier, eq(suppliers.id, negotiations.supplierId)))
+    .where(and(eq(negotiationRounds.orgId, orgId), eq(negotiationRounds.id, request.entityId),
+      eq(negotiationRounds.actor, "buyer"), eq(negotiationRounds.kind, "counteroffer"),
+      eq(negotiationRounds.message, request.body), eq(negotiationRounds.roundNumber, negotiations.roundCount),
+      eq(negotiations.status, "active"), notInArray(requirements.status, ["approved", "closed", "cancelled"]))).get();
 }
 
 export async function sendChannelMessage(
@@ -503,7 +537,7 @@ export async function sendChannelMessage(
 
   const db = getDb();
   const channel = parsed.data.channel;
-  const channelStatus = getChannelStatus();
+  const channelStatus = getChannelStatus(user.orgId);
 
   let supplierId = "";
   let supplierName = "";
@@ -557,6 +591,8 @@ export async function sendChannelMessage(
         and(
           eq(negotiationRounds.orgId, user.orgId),
           eq(negotiationRounds.id, parsed.data.entityId),
+          eq(negotiationRounds.actor, "buyer"),
+          eq(negotiationRounds.kind, "counteroffer"),
         ),
       )
       .get();
@@ -579,6 +615,12 @@ export async function sendChannelMessage(
     return actionError("Message body is empty.");
   }
 
+  if (channelStatus[channel].configured && (
+    formData.get("recipient") !== recipient ||
+    String(formData.get("savedMessage") ?? "").replace(/\r\n/g, "\n") !== body.replace(/\r\n/g, "\n") ||
+    !currentDispatch(user.orgId, { ...parsed.data, supplierId, recipient, body })
+  )) return actionError("The recipient, message or thread changed. Refresh and review the latest draft.");
+
   const dispatch =
     (channel === "whatsapp" && !channelStatus.whatsapp.configured) ||
     (channel === "email" && !channelStatus.email.configured)
@@ -589,7 +631,7 @@ export async function sendChannelMessage(
               ? "WhatsApp Cloud API credentials are not configured."
               : "Resend email credentials are not configured.",
         }
-      : await sendChannelDispatch({ channel, recipient, subject, body });
+      : await sendChannelDispatch({ orgId: user.orgId, supplierMessage: true, channel, recipient, subject, body });
 
   const id = randomUUID();
   const now = new Date().toISOString();
@@ -663,8 +705,12 @@ export async function retryOutboundMessage(
     .get();
   if (!row) return actionError("Outbound message not found.");
   if (row.status === "sent") return IDLE;
+  if (!currentDispatch(user.orgId, row)) {
+    return actionError("This message is no longer current. Open the latest supplier conversation.");
+  }
 
   const dispatch = await sendChannelDispatch({
+    orgId: user.orgId, supplierMessage: true,
     channel: row.channel,
     recipient: row.recipient,
     subject: "ProcurePilot Procurement Follow-up",

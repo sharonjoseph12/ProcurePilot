@@ -96,7 +96,7 @@ export function InvoiceComposer({
         <div className="spread">
           <span className="eyebrow">Extract from supplier invoice file</span>
           <Badge tone={llmConfigured ? "solid" : "outline"}>
-            {llmConfigured ? `PDF + ${llmProvider}` : "Deterministic PDF"}
+            {llmConfigured ? `PDF + ${llmProvider}` : "PDF + local OCR"}
           </Badge>
         </div>
         <div className="row" style={{ flexWrap: "wrap" }}>
@@ -119,7 +119,7 @@ export function InvoiceComposer({
           </button>
         </div>
         <p className="hint" style={{ margin: 0 }}>
-          Nothing is saved until you review the pre-filled invoice fields and click Save invoice.
+          Files are staged for review. Local English OCR reads images and the first page of scanned PDFs. Verify totals before saving.
         </p>
 
         {extractError ? (
@@ -131,7 +131,7 @@ export function InvoiceComposer({
         {extractSummary ? (
           <div className="stack-sm">
             <div className="row">
-              <Badge tone="outline">Provider: {extractSummary.provider}</Badge>
+              <Badge tone="outline">Provider: {extractSummary.provider === "local_ocr" ? "Local OCR" : extractSummary.provider}</Badge>
               <Badge tone={extractSummary.status === "extracted" ? "solid" : "muted"}>
                 {extractSummary.status === "extracted" ? "Fields extracted" : "Needs manual review"}
               </Badge>

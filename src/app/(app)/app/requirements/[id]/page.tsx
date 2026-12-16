@@ -1,3 +1,7 @@
+import { AgreementSheet } from "@/components/agreement-sheet";
+import { agreementReview } from "@/lib/agreement-review";
+import { ContactSupplier } from "@/components/contact-supplier";
+import { PriceTimeline } from "@/components/price-timeline";
 import { randomUUID } from "node:crypto";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -17,7 +21,6 @@ import {
   Badge,
   BenchmarkBar,
   Card,
-  EmptyState,
   Fact,
   Field,
   NegotiationStatusBadge,
@@ -29,17 +32,19 @@ import {
 import { classifyQuote, computeBenchmark } from "@/lib/benchmark";
 import { getChannelStatus } from "@/lib/channels";
 import type { RequirementStatus } from "@/lib/db/schema";
-import { formatDate, formatDateTime, formatINR } from "@/lib/format";
+import { formatDate, formatDateTime, formatINR, todayIST } from "@/lib/format";
+import { offerBlocker } from "@/lib/offer-review";
 import { getLlmStatus } from "@/lib/llm";
 import { parseCreditDays, type SupplierCandidate } from "@/lib/negotiation";
 import {
-  getBenchmarkObservations,
+  getBenchmarkEvidence,
   getNegotiationsForRequirement,
   getOutreachForRequirement,
   getOutreachFollowUpsForRequirement,
   getPurchaseOrderByNegotiation,
   getQuotesForRequirement,
   getRequirement,
+  getOrganization,
   getSourcingOrderHistory,
   getSupplierMetrics,
   getSupplierNegotiationHistory,
@@ -93,6 +98,7 @@ export default async function RequirementPage({
   const requirement = getRequirement(user.orgId, id);
   if (!requirement) notFound();
 
+  const threshold = getOrganization(user.orgId)?.approvalThresholdPaise ?? 0;
   const quotes = getQuotesForRequirement(user.orgId, requirement.id);
   const requirementNegotiations = getNegotiationsForRequirement(
     user.orgId,
@@ -142,18 +148,19 @@ export default async function RequirementPage({
         if (location) evidence.push(location);
         return { id, name, evidence: evidence.join(" · ") };
       });
-  const benchmark = computeBenchmark(
-    getBenchmarkObservations(user.orgId, requirement.productKey),
-  );
+  const evidence = getBenchmarkEvidence(user.orgId, requirement.productKey, requirement.unit);
+  const benchmark = computeBenchmark(evidence);
   const showPositions = benchmark !== null && benchmark.confidence !== "insufficient";
-  const channelStatus = getChannelStatus();
+  const channelStatus = getChannelStatus(user.orgId);
   const llmStatus = getLlmStatus();
   const canWrite = user.role !== "viewer";
+  const outreachOpen = requirement.status !== "closed" && requirement.status !== "cancelled";
   const requirementOpen =
     requirement.status !== "approved" &&
     requirement.status !== "closed" &&
     requirement.status !== "cancelled";
 
+  const today = todayIST();
   const candidates: SupplierCandidate[] = quotes.map((quote) => {
     const neg = negByQuote.get(quote.id) ?? null;
     const metrics = getSupplierMetrics(user.orgId, quote.supplierId);
@@ -161,6 +168,7 @@ export default async function RequirementPage({
     const { pastRecords } = getSupplierNegotiationHistory(user.orgId, quote.supplierId);
     const paymentTerms = neg ? neg.currentPaymentTerms : quote.paymentTerms;
     return {
+      blocker: offerBlocker(quote, requirement.quantity, today, neg, neg?.latestKind),
       quoteId: quote.id,
       negotiationId: neg?.id ?? null,
       negotiationStatus: neg?.status ?? null,
@@ -195,9 +203,7 @@ export default async function RequirementPage({
       <PageHeader
         eyebrow="Requirement"
         title={requirement.title}
-        description={`${requirement.productName} · ${requirement.quantity.toLocaleString("en-IN")} ${requirement.unit}${
-          requirement.specs ? ` · ${requirement.specs}` : ""
-        }`}
+        description={requirement.specs || undefined}
         actions={canWrite ? (
           <>
             <Link className="btn btn-ghost" href={`/app/requirements/${requirement.id}/edit`}>
@@ -223,7 +229,7 @@ export default async function RequirementPage({
       />
 
       <Card className="card-tight">
-        <div className="grid-4">
+        <div className="grid-3">
           <Fact label="Status">
             <StatusBadge status={requirement.status} />
           </Fact>
@@ -238,10 +244,6 @@ export default async function RequirementPage({
           </Fact>
           <Fact label="Delivery by">{formatDate(requirement.deliveryBy)}</Fact>
           <Fact label="Delivery location">{requirement.deliveryLocation || "Not set"}</Fact>
-          <Fact label="Created">{formatDateTime(requirement.createdAt)}</Fact>
-          <Fact label="Product key">
-            <span className="mono">{requirement.productKey}</span>
-          </Fact>
         </div>
       </Card>
 
@@ -293,22 +295,13 @@ export default async function RequirementPage({
         </section>
       ) : null}
 
-      <Card
-        title="Price memory"
-        description="Built from landed unit costs in this workspace for the same product key."
-      >
-        {quotes.length === 0 ? (
-          <EmptyState
-            title="No price evidence yet"
-            description="Add the first supplier quote. After three quotes, ProcurePilot can show a typical range with confidence."
-          />
-        ) : benchmark ? (
-          <>
+      {benchmark ? (
+        <Card title="Price memory" description={`Landed price per ${requirement.unit} for ${requirement.productName} in this workspace.`}>
             <div className="spread">
               <div>
-                <p className="eyebrow">Typical landed unit range</p>
+                <p className="meta">{showPositions ? "Middle 50% of prices" : "Observed prices"}</p>
                 <p style={{ fontSize: "1.5rem", fontFamily: "var(--font-serif-stack)" }}>
-                  {formatINR(benchmark.p25)} – {formatINR(benchmark.p75)}
+                  {showPositions ? `${formatINR(benchmark.p25)} – ${formatINR(benchmark.p75)}` : benchmark.min === benchmark.max ? formatINR(benchmark.min) : `${formatINR(benchmark.min)} – ${formatINR(benchmark.max)}`}
                 </p>
               </div>
               <div className="row">
@@ -331,14 +324,14 @@ export default async function RequirementPage({
               </div>
             </div>
 
-            <BenchmarkBar
+            {showPositions && <BenchmarkBar
               benchmark={benchmark}
               quotes={quotes.map((quote) => ({
                 unitPaise: quote.landedUnitPaise,
                 label: quote.supplierName,
               }))}
-            />
-
+            />}
+            <PriceTimeline evidence={evidence} />
             <div className="grid-4">
               <Fact label="Minimum">{formatINR(benchmark.min)}</Fact>
               <Fact label="Median">{formatINR(benchmark.median)}</Fact>
@@ -354,27 +347,29 @@ export default async function RequirementPage({
 
             <SourceNote>
               {benchmark.confidence === "insufficient"
-                ? `Only ${benchmark.count} observation${benchmark.count === 1 ? "" : "s"}. Add at least three quotes before treating this as a range.`
-                : "Derived from your own recorded quotes, not a live market price. Confidence reflects sample size only."}
+                ? `Only ${benchmark.count} observation${benchmark.count === 1 ? "" : "s"}. A typical range needs at least three observations.`
+                : "Based on workspace quotes, issued orders and imported prices for this product and unit."}
             </SourceNote>
-          </>
-        ) : null}
-      </Card>
+        </Card>
+      ) : null}
 
-      <section className="stack">
+      {quotes.length > 0 ? (
+        <SupplierEvaluator
+          candidates={candidates}
+          benchmark={benchmark}
+          unit={requirement.unit}
+        />
+      ) : null}
+
+      <section className="stack" id="quotes">
         <div className="spread">
           <h2 style={{ fontSize: "1.35rem" }}>Quotes</h2>
           <span className="meta">
-            {quotes.length} quote{quotes.length === 1 ? "" : "s"} · ranked by landed unit cost
+            {quotes.length ? `${quotes.length} original quotes by unit cost` : "No quotes yet"}
           </span>
         </div>
 
-        {quotes.length === 0 ? (
-          <EmptyState
-            title="No quotes recorded"
-            description="Paste a supplier message or enter the numbers directly. Freight, packaging, and GST are kept explicit."
-          />
-        ) : (
+        {quotes.length > 0 ? (
           <>
             <div className="table-wrap">
               <table className="table">
@@ -403,7 +398,6 @@ export default async function RequirementPage({
                             {quote.supplierName}
                           </Link>
                           <div className="row" style={{ gap: "0.35rem", marginTop: "0.2rem" }}>
-                            {index === 0 ? <Badge tone="solid">Best landed</Badge> : null}
                             <span className="meta">
                               {quote.supplierVerification === "verified" ? "Verified" : "Unverified"}
                             </span>
@@ -438,7 +432,7 @@ export default async function RequirementPage({
                               <NegotiationStatusBadge status={neg.status} />
                               {neg.currentLandedUnitPaise !== quote.landedUnitPaise ? (
                                 <div className="meta mono">
-                                  Now {formatINR(neg.currentLandedUnitPaise)}
+                                  {neg.currentActor === "buyer" ? "Buyer proposal" : "Latest round"} {formatINR(neg.currentLandedUnitPaise)}
                                 </div>
                               ) : null}
                               <Link
@@ -458,15 +452,11 @@ export default async function RequirementPage({
                               >
                                 <input type="hidden" name="quoteId" value={quote.id} />
                               </ActionForm>
-                              {!settledOrPending ? (
-                                <ActionForm
-                                  action={submitAgreement}
-                                  submitLabel="Approve"
-                                  submitClassName="btn btn-ghost btn-sm"
-                                  inline
-                                >
-                                  <input type="hidden" name="quoteId" value={quote.id} />
-                                </ActionForm>
+                              {candidates[index]?.blocker ? (
+                                <span className="meta">{candidates[index]?.blocker}</span>
+                              ) : !settledOrPending ? (
+                                <AgreementSheet action={submitAgreement}
+                                  terms={agreementReview(requirement, quote, null, threshold, user.role, quote.supplierName)} />
                               ) : null}
                             </div>
                           ) : (
@@ -528,22 +518,13 @@ export default async function RequirementPage({
               ))}
             </div>
           </>
-        )}
+        ) : null}
 
-        {canWrite && (suppliers.length === 0 ? (
-          <EmptyState
-            title="Add a supplier first"
-            description="Quotes belong to a supplier. Add one to start recording offers."
-            action={
-              <Link className="btn btn-sm" href="/app/suppliers/new">
-                Add supplier
-              </Link>
-            }
-          />
-        ) : (
+        {canWrite && suppliers.length > 0 ? (
           <details className="disclosure">
             <summary>Add a quote</summary>
             <QuoteComposer
+              voiceEnabled={process.env.LOCAL_AI === "true"}
               action={createQuote}
               requirementId={requirement.id}
               quantity={requirement.quantity}
@@ -556,27 +537,20 @@ export default async function RequirementPage({
               llmProvider={llmStatus.provider}
             />
           </details>
-        ))}
+        ) : null}
       </section>
-
-      {quotes.length > 0 ? (
-        <SupplierEvaluator
-          candidates={candidates}
-          benchmark={benchmark}
-          unit={requirement.unit}
-        />
-      ) : null}
 
       <Card
         title="Supplier outreach"
-        description="Draft a specific message, copy it into your channel, then record what happened. Nothing is sent automatically."
+        description="Save edits before opening a draft. If you send it yourself, update its status to Sent."
+        actions={<Link className="btn btn-ghost btn-sm" href={`/app/inbox?view=conversations&requirement=${requirement.id}`}>View conversations</Link>}
       >
         <div className="stack" id="supplier-outreach">
-          {outreachRows.length === 0 ? (
+          {outreachRows.length === 0 && suppliers.length > 0 ? (
             <p className="meta">No supplier has been contacted for this requirement yet.</p>
           ) : (
             outreachRows.map((row) => (
-              <details className="disclosure" key={row.id} open={openOutreach === row.id || undefined}>
+              <details className="disclosure" id={`thread-${row.id}`} key={row.id} open={openOutreach === row.id || undefined}>
                 <summary>
                   <span>
                     {row.supplierName}{" "}
@@ -599,35 +573,46 @@ export default async function RequirementPage({
                 <div className="stack-sm">
                   <div className="row" style={{ flexWrap: "wrap" }}>
                     <CopyButton text={row.message} />
-                    {canWrite && row.channel === "whatsapp" ? (
+                    {canWrite && outreachOpen && row.status === "drafted" && (
+                      <ContactSupplier channel={row.channel} supplierId={row.supplierId}
+                        address={row.channel === "email" ? row.supplierEmail : row.supplierPhone}
+                        message={row.message} subject={`Quotation request — ${requirement.productName}`} />
+                    )}
+                    {canWrite && outreachOpen && row.status === "drafted" && row.channel === "whatsapp" ? (
                       channelStatus.whatsapp.configured ? (
                         <ActionForm
                           action={sendChannelMessage}
                           submitLabel="Send via WhatsApp"
+                          confirmSubmit={`Send the saved request to ${row.supplierName} via WhatsApp now?`}
                           submitClassName="btn btn-ghost btn-sm"
                           inline
                         >
                           <input type="hidden" name="entityType" value="outreach" />
                           <input type="hidden" name="entityId" value={row.id} />
                           <input type="hidden" name="channel" value="whatsapp" />
+                          <input type="hidden" name="recipient" value={row.supplierPhone} />
+                          <input type="hidden" name="savedMessage" value={row.message} />
                         </ActionForm>
                       ) : (
                         <span className="hint" style={{ margin: 0 }}>
-                          WhatsApp Cloud send unavailable until env credentials are configured.
+                          Connect Meta or WaCRM in Settings to send WhatsApp messages.
                         </span>
                       )
                     ) : null}
-                    {canWrite && row.channel === "email" ? (
+                    {canWrite && outreachOpen && row.status === "drafted" && row.channel === "email" ? (
                       channelStatus.email.configured ? (
                         <ActionForm
                           action={sendChannelMessage}
                           submitLabel="Send via Email"
+                          confirmSubmit={`Send the saved request to ${row.supplierName} via Email now?`}
                           submitClassName="btn btn-ghost btn-sm"
                           inline
                         >
                           <input type="hidden" name="entityType" value="outreach" />
                           <input type="hidden" name="entityId" value={row.id} />
                           <input type="hidden" name="channel" value="email" />
+                          <input type="hidden" name="recipient" value={row.supplierEmail} />
+                          <input type="hidden" name="savedMessage" value={row.message} />
                         </ActionForm>
                       ) : (
                         <span className="hint" style={{ margin: 0 }}>
@@ -728,7 +713,7 @@ export default async function RequirementPage({
             ))
           )}
 
-          {canWrite && (suppliers.length === 0 ? (
+          {canWrite && outreachOpen && (suppliers.length === 0 ? (
             <p className="meta">
               Add a supplier to draft outreach.{" "}
               <Link className="link" href="/app/suppliers/new">
@@ -762,7 +747,7 @@ export default async function RequirementPage({
               {availableSuppliers.length === 0 ? (
                 <p className="meta">No eligible suppliers match this search.</p>
               ) : (
-                <ActionForm action={draftOutreach} submitLabel="Draft message" className="stack-sm">
+                <ActionForm action={draftOutreach} submitLabel="Prepare drafts" className="stack-sm">
                   <input type="hidden" name="requirementId" value={requirement.id} />
                   <div className="field-grid">
                     <OutreachSupplierField key={supplierSearch} options={availableSuppliers} />
@@ -781,16 +766,17 @@ export default async function RequirementPage({
         </div>
       </Card>
 
-      <Card title="Specifications and source">
+      <details className="disclosure">
+        <summary>Specifications and original request</summary>
         <div className="grid-2">
           <Fact label="Product">{requirement.productName}</Fact>
           <Fact label="Specifications">{requirement.specs || "Not specified"}</Fact>
           <Fact label="Quality requirements">
             {requirement.qualityNotes || "Not specified"}
           </Fact>
-          <Fact label="Delivery">
-            {formatDate(requirement.deliveryBy)}
-            {requirement.deliveryLocation ? ` · ${requirement.deliveryLocation}` : ""}
+          <Fact label="Created">{formatDateTime(requirement.createdAt)}</Fact>
+          <Fact label="Product key">
+            <span className="mono">{requirement.productKey}</span>
           </Fact>
         </div>
         {requirement.rawText ? (
@@ -811,7 +797,7 @@ export default async function RequirementPage({
             </pre>
           </div>
         ) : null}
-      </Card>
+      </details>
     </div>
   );
 }

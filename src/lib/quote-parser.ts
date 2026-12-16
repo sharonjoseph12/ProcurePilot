@@ -58,7 +58,9 @@ export function parseQuote(
   quantity: number,
   today: string = todayIST(),
 ): ParsedQuote {
-  const cleaned = text.replace(/\s+/g, " ").trim();
+  const cleaned = text.replace(/\s+/g, " ").trim()
+    .replace(/(\d[\d,]*(?:\.\d{1,2})?)\s+rupees?\b/gi, "₹$1")
+    .replace(/(\d+(?:\.\d{1,2})?)\s+percent\b/gi, "$1%");
   const warnings: string[] = [];
 
   const totalMatch = cleaned.match(

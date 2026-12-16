@@ -29,7 +29,7 @@ export function parseRupeesToPaise(input: string): Paise | null {
   if (!/^\d+(?:\.\d{1,4})?$/.test(value)) return null;
 
   const [whole = "0", fraction = ""] = value.split(".");
-  const paise = Number(whole) * 100 + Math.round(Number(`0.${fraction || "0"}`) * 100);
+  const paise = Number(whole) * 100 + roundHalfUp(Number(fraction.padEnd(4, "0")), 100);
   const total = paise * multiplier;
   return Number.isSafeInteger(total) ? total : null;
 }

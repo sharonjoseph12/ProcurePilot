@@ -19,10 +19,8 @@ export default async function RequirementsPage() {
   return (
     <div className="app-page">
       <PageHeader
-        eyebrow="Procurement"
         title="Requirements"
-        description="Every purchase need, its specifications, and the quotes attached to it."
-        actions={canWrite ? (
+        actions={canWrite && requirements.length > 0 ? (
           <Link className="btn" href="/app/requirements/new">
             New requirement
           </Link>
@@ -41,7 +39,7 @@ export default async function RequirementsPage() {
         />
       ) : (
         <div className="table-wrap">
-          <table className="table">
+          <table className="table record-table">
             <thead>
               <tr>
                 <th>Requirement</th>
@@ -55,7 +53,7 @@ export default async function RequirementsPage() {
             <tbody>
               {requirements.map((requirement) => (
                 <tr key={requirement.id}>
-                  <td>
+                  <td data-label="Requirement">
                     <Link className="link" href={`/app/requirements/${requirement.id}`}>
                       {requirement.title}
                     </Link>
@@ -64,17 +62,17 @@ export default async function RequirementsPage() {
                       {requirement.specs ? ` · ${requirement.specs}` : ""}
                     </div>
                   </td>
-                  <td className="num">
+                  <td data-label="Quantity" className="num">
                     {requirement.quantity.toLocaleString("en-IN")} {requirement.unit}
                   </td>
-                  <td className="num">
+                  <td data-label="Target" className="num">
                     {requirement.targetUnitPaise
                       ? formatINR(requirement.targetUnitPaise)
                       : "—"}
                   </td>
-                  <td className="num">{formatDate(requirement.deliveryBy)}</td>
-                  <td className="num">{requirement.quoteCount}</td>
-                  <td>
+                  <td data-label="Delivery" className="num">{formatDate(requirement.deliveryBy)}</td>
+                  <td data-label="Quotes" className="num">{requirement.quoteCount}</td>
+                  <td data-label="Status">
                     <StatusBadge status={requirement.status} />
                   </td>
                 </tr>

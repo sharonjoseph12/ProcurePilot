@@ -1,3 +1,4 @@
+import { priceMemory } from "@/lib/evidence";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -120,6 +121,20 @@ export default async function SupplierPage({
           }
         />
       </section>
+
+      {quoteHistory.length > 0 && <Card title="Supplier price memory" description="Landed prices for the same product, specification, unit and lot size.">
+        <div className="stack">
+          {priceMemory(quoteHistory).map(({key, latest, first, count, change}) =>
+            <details key={key} className="disclosure">
+              <summary>{latest.productName} · {latest.quantity} {latest.unit} · {formatINR(latest.landedUnitPaise)}/{latest.unit}</summary>
+              <p>{latest.specs || "No specification recorded"}</p>
+              <p className="meta">{count} quote(s) · {formatDate(first.createdAt)} – {formatDate(latest.createdAt)}</p>
+              <p>{change === null ? "Insufficient history for a trend" : change === 0 ? "Unchanged since first quote" :
+                `${formatINR(Math.abs(change))} ${change > 0 ? "higher" : "lower"} per ${latest.unit} since the first quote of ${formatINR(first.landedUnitPaise)}`}</p>
+              <Link className="link" href={`/app/requirements/${latest.requirementId}`}>Review latest source</Link>
+            </details>)}
+        </div>
+      </Card>}
 
       <Card
         title="Negotiation intelligence"

@@ -27,6 +27,10 @@ export async function register(
   _previous: ActionState,
   formData: FormData,
 ): Promise<ActionState> {
+  return createWorkspace(formData, false);
+}
+
+async function createWorkspace(formData: FormData, demo: boolean): Promise<ActionState> {
   const parsed = parseForm(registerSchema, formData);
   if (!parsed.ok) return parsed;
 
@@ -40,6 +44,9 @@ export async function register(
     });
   }
 
+  const examples = demo && process.env.NODE_ENV === "development"
+    ? await import("@/lib/demo-workspace")
+    : null;
   const passwordHash = await hashPassword(password);
   const now = new Date().toISOString();
   const orgId = randomUUID();
@@ -70,6 +77,7 @@ export async function register(
           createdAt: now,
         })
         .run();
+      examples?.populateDemo(tx, orgId, userId);
       writeAudit(tx, {
         orgId,
         userId,
@@ -85,6 +93,21 @@ export async function register(
 
   await createSession(userId);
   redirect("/app");
+}
+
+export async function demoLogin(): Promise<ActionState> {
+  if (process.env.NODE_ENV !== "development") {
+    return actionError("Demo sign-in is available in development only.");
+  }
+
+  const password = randomUUID();
+  const form = new FormData();
+  form.set("orgName", "Demo workspace");
+  form.set("name", "Demo owner");
+  form.set("email", `demo-${randomUUID()}@example.invalid`);
+  form.set("password", password);
+  form.set("confirmPassword", password);
+  return createWorkspace(form, true);
 }
 
 export async function login(

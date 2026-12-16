@@ -1,7 +1,7 @@
 import { randomUUID, timingSafeEqual } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { NextRequest, NextResponse } from "next/server";
-import { and, desc, eq, inArray, isNotNull, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, notInArray } from "drizzle-orm";
 import { writeAudit } from "@/lib/audit";
 import {
   normalizeInboundWebhookPayload,
@@ -16,6 +16,7 @@ import {
   organizations,
   outreach,
   purchaseOrders,
+  requirements,
   suppliers,
   users,
 } from "@/lib/db/schema";
@@ -28,6 +29,7 @@ import { extractQuoteWithLlm, getLlmStatus } from "@/lib/llm";
 import { recordNotification } from "@/lib/notifications";
 import { logSystemEvent } from "@/lib/observability";
 import { parseQuote } from "@/lib/quote-parser";
+import { readProviderEvent } from "@/lib/provider-events";
 import { consumeRateLimit } from "@/lib/rate-limit";
 
 function timingSafeMatch(a: string, b: string): boolean {
@@ -107,6 +109,18 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  let providerOrg: string | undefined;
+  if (request.headers.has("x-wacrm-signature") || request.headers.has("svix-signature")) {
+    try {
+      const event = await readProviderEvent(request.headers, rawBody, payload);
+      if (event.status !== 200) return new NextResponse(null, { status: event.status });
+      providerOrg = event.orgId;
+      payload = event.item;
+    } catch {
+      return NextResponse.json({ error: "Could not retrieve provider record" }, { status: 502 });
+    }
+  }
+
   const normalized = normalizeInboundWebhookPayload(payload);
   if (!normalized.ok) {
     return NextResponse.json(
@@ -129,8 +143,10 @@ export async function POST(request: NextRequest) {
   const appSecret = process.env.WHATSAPP_APP_SECRET?.trim() || "";
   const signature = request.headers.get("x-hub-signature-256");
 
-  let orgId: string | null = null;
-  if (headerToken) {
+  let orgId: string;
+  if (providerOrg) {
+    orgId = providerOrg;
+  } else if (headerToken) {
     const matchedOrg = db
       .select({ id: organizations.id })
       .from(organizations)
@@ -142,13 +158,18 @@ export async function POST(request: NextRequest) {
     orgId = matchedOrg.id;
   } else {
     const phoneId = normalized.items.find((item) => item.phoneNumberId)?.phoneNumberId;
-    if (!phoneId || !appSecret || !verifyWhatsAppSignature(rawBody, signature, appSecret)) {
+    if (!phoneId || normalized.items.some((item) => item.phoneNumberId !== phoneId)
+      || !appSecret || !verifyWhatsAppSignature(rawBody, signature, appSecret)) {
       return NextResponse.json({ error: "Unauthorized inbound webhook" }, { status: 401 });
     }
     const matchedOrgs = db
       .select({ id: organizations.id })
       .from(organizations)
-      .where(eq(organizations.whatsappPhoneId, phoneId))
+      .where(and(
+        eq(organizations.id, process.env.WHATSAPP_ORG_ID?.trim() || ""),
+        eq(organizations.whatsappPhoneId, phoneId),
+        eq(organizations.whatsappPhoneId, process.env.WHATSAPP_PHONE_NUMBER_ID?.trim() || ""),
+      ))
       .all();
     if (matchedOrgs.length !== 1) {
       return NextResponse.json(
@@ -162,11 +183,10 @@ export async function POST(request: NextRequest) {
   const ownerActor = db
     .select({ id: users.id })
     .from(users)
-    .where(and(eq(users.orgId, orgId), eq(users.role, "owner")))
+    .where(and(eq(users.orgId, orgId), eq(users.role, "owner"), isNull(users.disabledAt)))
     .get();
-  const fallbackActor =
-    ownerActor ??
-    db.select({ id: users.id }).from(users).where(eq(users.orgId, orgId)).get();
+  const fallbackActor = ownerActor ?? db.select({ id: users.id }).from(users)
+    .where(and(eq(users.orgId, orgId), eq(users.role, "buyer"), isNull(users.disabledAt))).get();
   if (!fallbackActor) {
     return NextResponse.json({ error: "Organization has no active user" }, { status: 400 });
   }
@@ -213,7 +233,7 @@ export async function POST(request: NextRequest) {
       return Boolean(senderDigits && phoneDigits === senderDigits);
     });
 
-    const matchedSupplier = matchingSuppliers[0];
+    const matchedSupplier = matchingSuppliers.length === 1 ? matchingSuppliers[0] : undefined;
     const delayNotice = readDeliveryNotice(item.subject, item.text);
 
     let documentId: string | null = null;
@@ -332,26 +352,30 @@ export async function POST(request: NextRequest) {
             .get()
         : undefined;
 
-      if (matchedSupplier && !delayNotice.reportsDelay) {
-        const latestSentOutreach = tx
-          .select({ id: outreach.id })
-          .from(outreach)
-          .where(
-            and(
+      // A shared supplier address cannot distinguish two simultaneous requests.
+      const candidates = matchedSupplier && !delayNotice.reportsDelay
+        ? tx.select({ id: outreach.id, requirementId: outreach.requirementId })
+            .from(outreach)
+            .innerJoin(requirements, and(eq(requirements.orgId, orgId), eq(requirements.id, outreach.requirementId)))
+            .where(and(
               eq(outreach.orgId, orgId),
               eq(outreach.supplierId, matchedSupplier.id),
+              eq(outreach.channel, item.channel),
               isNotNull(outreach.sentAt),
-              isNull(outreach.respondedAt),
-            ),
-          )
-          .orderBy(desc(outreach.sentAt))
-          .get();
-        if (latestSentOutreach) {
-          tx.update(outreach)
-            .set({ status: "responded", respondedAt: now })
-            .where(and(eq(outreach.orgId, orgId), eq(outreach.id, latestSentOutreach.id)))
-            .run();
-        }
+              notInArray(requirements.status, ["approved", "closed", "cancelled"]),
+            ))
+            .limit(2).all()
+        : [];
+      const match = candidates.length === 1 ? candidates[0] : undefined;
+      if (match) {
+        tx.update(inboundMessages)
+          .set({ requirementId: match.requirementId })
+          .where(and(eq(inboundMessages.orgId, orgId), eq(inboundMessages.id, inboundId)))
+          .run();
+        tx.update(outreach)
+          .set({ status: "responded", respondedAt: now })
+          .where(and(eq(outreach.orgId, orgId), eq(outreach.id, match.id), isNull(outreach.respondedAt)))
+          .run();
       }
 
       const senderLabel = matchedSupplier?.name ?? item.from;
@@ -378,6 +402,7 @@ export async function POST(request: NextRequest) {
         detail: {
           channel: item.channel,
           externalMessageId: item.externalMessageId,
+          suggestedRequirementId: match?.requirementId ?? null,
           matchedSupplierId: matchedSupplier?.id ?? null,
           hasDocument: Boolean(documentId),
           ...(affectedOrder ? { affectedOrderId: affectedOrder.id } : {}),

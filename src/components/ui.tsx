@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { FluidNav } from "./fluid-nav";
 import type { ReactNode } from "react";
 import type {
   NegotiationStatus,
@@ -45,6 +46,30 @@ export function PageHeader({
       </div>
       {actions ? <div className="row">{actions}</div> : null}
     </header>
+  );
+}
+
+export function ViewLinks({
+  label, path, views, selected,
+}: {
+  label: string;
+  path: string;
+  views: { key: string; label: string; count?: number }[];
+  selected: string;
+}) {
+  return (
+    <FluidNav className="view-links" label={label}>
+      {views.map((view, index) => (
+        <Link
+          key={view.key}
+          href={index === 0 ? path : `${path}?view=${view.key}`}
+          aria-current={selected === view.key ? "page" : undefined}
+        >
+          {view.label}
+          {view.count !== undefined ? <span>{view.count}</span> : null}
+        </Link>
+      ))}
+    </FluidNav>
   );
 }
 

@@ -1,3 +1,7 @@
+import { billingCheck, clarification } from "@/lib/buyer-outcomes";
+import { ContactSupplier } from "@/components/contact-supplier";
+import { ValueChart } from "@/components/value-chart";
+import { savingsReceipt } from "@/lib/evidence";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -70,6 +74,12 @@ export default async function OrderDetailPage({
     alreadyResolved: reconciliationRow?.status === "resolved",
   });
 
+  const original = detail.original;
+  const receipt = original && po.status !== "cancelled" ? savingsReceipt(original.total, po.status, summary) : null;
+  const check = po.status !== "cancelled" ? billingCheck(summary) : null;
+  const question = check && user.role !== "viewer"
+    ? clarification(po.poNumber, po.unit, invoices.map(inv => inv.invoiceNumber), summary)
+    : null;
   const today = todayIST();
   const isOverdue =
     Boolean(po.promisedDeliveryDate && po.promisedDeliveryDate < today) &&
@@ -330,6 +340,68 @@ export default async function OrderDetailPage({
         ) : null}
       </Card>
 
+      {receipt && original && (
+        <section className="savings-receipt" id="savings-receipt"><Card title="Savings receipt" actions={<Badge tone={receipt.actual === null ? "outline" : "solid"}>
+          {receipt.actual === null ? "Projected" : "Verified against invoices"}
+        </Badge>}>
+          <div className="stack">
+            <p className="meta">{po.poNumber} · {supplier.name} · {po.quantity} {po.unit} · Quote dated {formatDate(original.createdAt)}</p>
+            <ValueChart label="Quote to invoice amounts" rows={[
+              { label: "Original quote", paise: original.total },
+              { label: "Agreed order", paise: po.totalPaise },
+              ...(invoices.length ? [{ label: summary.invoicedQuantity === po.quantity ? "Invoiced" : "Billed to date", paise: summary.invoicedTotalPaise }] : []),
+            ]} />
+            {receipt.perAccepted !== null && <p className="meta">{formatINR(receipt.perAccepted)} per accepted {po.unit}</p>}
+            <div className="card-muted stack-sm">
+              <strong>{receipt.actual === null ? "Projected" : "Verified"} {(receipt.actual ?? receipt.projected) < 0 ? "extra cost" : "savings"} · {formatINR(Math.abs(receipt.actual ?? receipt.projected))}</strong>
+              {receipt.variance !== null && <span>Invoice minus PO · {formatINR(receipt.variance)}</span>}
+              {receipt.actual === null
+                ? <span className="meta">Verification needs a completed order with matching received, inspected, accepted and billed quantities and no unresolved cost difference.</span>
+                : <span className="meta">Original quote less billed total across {invoices.length} invoice(s). This checks recorded invoices, not bank payments.</span>}
+            </div>
+            <div className="row"><Link className="link" href={`/app/negotiations/${po.negotiationId}`}>Review agreement</Link>
+              <PrintButton receipt label="Print savings receipt" /></div>
+          </div>
+        </Card></section>
+      )}
+
+      {check && (
+        <section id="billing-review" className="card stack billing-review">
+          <div>
+            <p className="eyebrow">Invoice review · {po.poNumber}</p>
+            <h2>{formatINR(check.amount)} to check</h2>
+            <p className="meta">{check.label}. Confirm any agreed charges before requesting a correction.</p>
+          </div>
+          <ValueChart label="Invoice comparison" rows={[
+            { label: "Billed to date", paise: summary.invoicedTotalPaise },
+            { label: summary.overbilledPaise > 0 ? "Order total" : "Accepted value estimate", paise: check.basis },
+          ]} />
+          {summary.overbilledPaise === 0 && (
+            <p className="meta">
+              {summary.acceptedQuantity.toLocaleString("en-IN")} of {po.quantity.toLocaleString("en-IN")} {po.unit} accepted.
+              The estimate prorates the full order total, including freight. Fixed charges may differ.
+            </p>
+          )}
+          {question && <details className="disclosure">
+            <summary>Ask {supplier.name} about the difference</summary>
+            <div className="stack-sm">
+              <p>{question}</p>
+              <p className="meta">Review invoice numbers and edit in your messaging app before sending.</p>
+              <div className="row">
+                <CopyButton text={question} />
+                {(["whatsapp", "email"] as const).map(channel => (
+                  <ContactSupplier key={channel} channel={channel} supplierId={supplier.id}
+                    address={channel === "email" ? supplier.email : supplier.phone}
+                    message={question} subject={"Invoice clarification · " + po.poNumber} />
+                ))}
+              </div>
+            </div>
+          </details>}
+          <a className="link" href="#reconciliation">Review evidence and record the outcome</a>
+        </section>
+      )}
+
+      <div id="reconciliation">
       <Card
         title="Four-way reconciliation"
         description="Compares Purchase Order, Goods Received, Quality Inspections, and Supplier Invoices."
@@ -385,9 +457,11 @@ export default async function OrderDetailPage({
           </SourceNote>
         ) : null}
 
-        {canWrite && summary.status === "discrepancy_open" ? (
+        {canWrite && reconciliationRow && po.status !== "cancelled" && summary.status === "discrepancy_open" ? (
           <div style={{ marginTop: "1rem" }}>
             <ActionForm action={resolveReconciliation} submitLabel="Resolve discrepancy">
+              <input type="hidden" name="reviewedAt" value={reconciliationRow.updatedAt} />
+              <input type="hidden" name="reviewedInvoiceTotal" value={summary.invoicedTotalPaise} />
               <input type="hidden" name="poId" value={po.id} />
               <Field
                 label="Resolution note"
@@ -407,6 +481,7 @@ export default async function OrderDetailPage({
           </div>
         ) : null}
       </Card>
+      </div>
 
       {delaySuggestions.length > 0 ? (
         <Card

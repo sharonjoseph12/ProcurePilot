@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { computeBenchmark } from "@/lib/benchmark";
 import {
+  baseUnitForLandedTarget,
   buildSimulatorScenarios,
+  closestCounteroffer,
+  lastSupplierOffer,
   buildSupplierNegotiationProfile,
   deriveStrategy,
   evaluatePolicy,
@@ -178,6 +181,8 @@ describe("generateCounterofferMessage", () => {
       moq: 2_000,
     });
     expect(msg).toContain("Ramesh");
+    expect(msg).toContain("Packaging: ₹0 total");
+    expect(msg).toContain("Other charges: ₹0 total");
     expect(msg).toContain("₹265");
     expect(msg).toContain("30 days credit");
     expect(msg).not.toContain("295");
@@ -250,6 +255,7 @@ describe("evaluateSuppliersForRequirement", () => {
     const rankedFastest = evaluateSuppliersForRequirement(
       [
         {
+          blocker: null,
           quoteId: "q1",
           negotiationId: "n1",
           negotiationStatus: "active",
@@ -268,6 +274,7 @@ describe("evaluateSuppliersForRequirement", () => {
           agreedNegotiationCount: 0,
         },
         {
+          blocker: null,
           quoteId: "q2",
           negotiationId: null,
           negotiationStatus: null,
@@ -292,6 +299,55 @@ describe("evaluateSuppliersForRequirement", () => {
 
     expect(rankedFastest[0]?.supplierName).toBe("Fast Verified Mill");
     expect(rankedFastest[0]?.tradeOffSummary).toContain("not yet measured");
+    expect(rankedFastest[0]?.tradeOffSummary).toContain("8 days faster than Budget Mill");
+    expect(rankedFastest[0]?.tradeOffSummary).toContain("₹20,000 above");
     expect(rankedFastest[1]?.savingsUnitPaise).toBe(2_500);
+
+    const a = rankedFastest[0]!;
+    const b = { ...a, quoteId: "cheaper", effectiveLandedTotalPaise: a.effectiveLandedTotalPaise - 1 };
+    const blocked = { ...b, blocker: "Expired", effectiveLandedTotalPaise: 1 };
+    for (const priority of ["balanced", "lowest_cost", "verified_terms", "fastest_delivery"] as const) {
+      const result = evaluateSuppliersForRequirement([a, b, blocked], null, priority);
+      expect(result.map(r => r.quoteId)).toEqual(["cheaper", a.quoteId]);
+      expect(evaluateSuppliersForRequirement([blocked], null, priority)).toEqual([]);
+    }
   });
+});
+
+it("replays a supplier concession only with repeated agreements", () => {
+  const replay = (past: PastSupplierNegotiation[]) => buildSimulatorScenarios({
+    baseline: BASELINE, initialLandedTotalPaise: BASELINE.landedTotalPaise,
+    initialLandedUnitPaise: BASELINE.landedUnitPaise, quantity: 2000, unit: "pcs",
+    targetUnitPaise: 28000, maxUnitPaise: 29500, openingUnitPaise: 25600,
+    profile: buildSupplierNegotiationProfile(past, past.length),
+  }).find(s => s.id === "history");
+  expect(replay([makePast()])).toBeUndefined();
+  const result = replay([makePast(), makePast({id:"second"})]);
+  expect(result?.transportPaise).toBe(BASELINE.transportPaise);
+  expect(result?.landed.landedUnitPaise).toBe(29118);
+});
+
+it("keeps the latest supplier offer through proposals and notes", () => {
+  const proposal = { actor: "buyer", kind: "counteroffer" };
+  const offer = { actor: "supplier", kind: "supplier_offer" };
+  const note = { actor: "supplier", kind: "note" };
+  expect(lastSupplierOffer([proposal, note])).toBeUndefined();
+  expect(lastSupplierOffer([{ ...offer }, offer, proposal, note])).toBe(offer);
+});
+
+it("suggests the smallest eligible concession reaching the exact order target", () => {
+  const option = (id: string, landedTotalPaise: number, withinWalkAway = true) =>
+    ({ id, landed: { landedTotalPaise }, withinWalkAway });
+  const options = [option("history", 999), option("target-price", 995), option("credit-terms", 1000),
+    option("opening-bulk", 1000), option("charges-waiver", 1001), option("freight-waiver", 1000, false)];
+  expect(closestCounteroffer(options, 1100, 1000)).toBe(options[0]);
+  expect(closestCounteroffer(options, 1000, 1000)).toBeUndefined();
+  expect(closestCounteroffer(options, 1100, 994)).toBeUndefined();
+});
+
+it("keeps per-unit rounding within the order budget after charges and GST", () => {
+  expect(baseUnitForLandedTarget(100, 10, 0, true, 2)).toBe(99);
+  // 85 paise x 10 plus 18% GST costs 1003 paise against a 1000 paise budget.
+  expect(baseUnitForLandedTarget(100, 10, 1800, false, 0)).toBe(84);
+  expect(baseUnitForLandedTarget(100, 1, 1800, false, 0)).toBe(85);
 });

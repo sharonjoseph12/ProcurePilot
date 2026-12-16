@@ -1,11 +1,95 @@
 # Progress
 
-Last updated: 2026-12-10
+Last updated: 2026-12-15
+
+## Spec 022 · Reply revisions
+
+Final checks passed. Typecheck, 147 tests across 22 files, lint, production build and git diff --check. Verified the local foreign key and unique source index, plus desktop and mobile review layouts.
+
+Added migration 0009, transactional source validation, audit links and pending-only quote conversion and dismissal. Connected inbox review, conservative draft extraction and both source links. First run passed 146 tests. Added billing unit checks after phone review and coverage for duplicate quote conversion. Updated PostgreSQL export schema and insertion order for source links.
+
+## Spec 021 · Buying queue
+
+Verification passed. Typecheck, 144 tests in 21 files, lint, production build and git diff --check. Rendered all four views and inspected desktop and mobile. See docs/HANDOFF.md for follow-up.
+
+Added scoped supplier revision and reply lookup and ranked buying decisions. Added negotiation views and detail delivery guidance. Added calendar order deadlines and approval warnings. Fixed shared database test cleanup after the first run.
+
+## Spec 020 · Negotiation focus
+
+Final verification passed. Typecheck, 141 tests in 21 files, lint, production build and git diff --check. Login returned 200. See docs/HANDOFF.md for remaining browser and provider checks.
+
+Added supplier offer selection, target comparison and stale-round checks. Integrated the active workbench, separate drafts, next actions and message review. First checks passed (140 tests). Desktop and phone inspection exposed a rounding overshoot. Adjusted target arithmetic and added coverage for GST, charges and waived fees. Separated historical estimates (nearest price) from budget ceilings after a replay regression.
+
+## Spec 019 · Buyer outcomes
+
+Defined the first buyer segment, value proposition, pricing hypothesis and four-week validation plan in `docs/BUYER_STRATEGY.md`. Implemented traceable owner outcomes, billing checks and supplier clarification drafts. Reviewed Overview at 360px and 1080px. Stale invoice reviews rejected in integration tests. Typecheck, 138 tests across 21 files, lint, production build and whitespace checks passed. Local login HTTP 200. Supplier contacts and actual payments were not tested.
+
+## Spec 018 · Agreement review
+
+Server-side review versions and immediate SQLite approval transactions now cover direct and negotiated approvals. The first regression run caught a CSV test preparing an order without a review version. Updated its agreement setup. Added product, unit and quantity protection after the first quote and recomputation before approval. Reviewed the real sheet component with an existing original quote and a pending owner decision in isolated Chromium previews at 360px and 1080px. Mobile buttons fit in both examples. Typecheck, 135 tests across 20 files, lint, production build and seven local AI prompts passed. Login returned 200 on port 3000. Approval mutations were tested in isolated SQLite only. No live communications.
+
+## Spec 017 · Supplier conversations
+
+Provider setup follow-up. Bound direct Meta and Resend credentials to the configured workspace, added missing-setting hints and stopped offering a relative webhook URL on localhost. Checked the Meta subscription handler in process with the new private local verification token and an invalid token. Correct challenge returned with 200 and rejection returned 403. No provider accounts or public endpoint are available. No live traffic tested. Typecheck, 135 tests, lint and production build passed. Local login returned HTTP 200.
+
+Added batch RFQ drafts, saved-message handoffs and migration 0008 for suggested and confirmed requirement links. Matching requires one open request for that sender and channel. Inbox conversations now display saved drafts, matched replies, landed totals by round and delivery attempts. Added local question drafting and provider setup guidance. Reviewed the rendered comparison and timeline at 360px and 1080px. A purchase lifecycle regression caught a restriction on outreach after approval. Restored follow-up and reran typecheck, all 133 tests across 20 files, lint and production build successfully. Seven local AI prompts passed. Login returned HTTP 200 after restart. Live provider delivery is unverified.
+
+## Spec 016 · Offer review
+
+Implemented shared offer checks for comparison and approval in `src/lib/offer-review.ts`. Whole-order totals determine price rank. See `docs/PRODUCT_RESEARCH.md` for market evidence, design trade-offs and a proposed 90-day pilot.
+
+Replaced duplicate quote bars with a comparison of eligible totals and speed premiums. Reviewed the rendered component against an existing local workspace at 360px and 1080px. Typecheck, 130 tests across 19 files, lint and production build passed together after an earlier transient lint directory error. Local login returned HTTP 200. Live provider delivery and buyer pilot outcomes remain unverified.
+
+## Spec 015 · Workspace insights
+
+Price memory uses dated quote, issued order and imported observations. A daily median chart is shown for two or more Indian calendar days. Reviewed the actual rendered component with an existing development workspace at 360px and 1080px.
+
+Quote review now requires an explicit supplier after extraction and replaces stale terms. The save action rejects missing, mismatched and previously linked quote attachments. Typecheck, 128 tests across 18 files, lint and build passed. Lint and build were rerun after an interrupted check. Seven local model prompts passed and the restarted frontend returned HTTP 200 for login.
+
+Added a reviewed price history import and a WhatsApp text export picker. English OCR successfully read the same unit price and freight from a PNG and scanned PDF using Sharp, Poppler and Tesseract.
+Verification passed for typecheck, 127 tests across 18 files, lint, production build and git diff whitespace checks. Reviewed 19 HTTP routes in isolation and four layouts with production CSS at 360px and 1280px. Parsed a first-sheet XLSX fixture and checked both OCR formats. No live supplier records were used.
+
+
+## Spec 014 · Competition tools
+
+Added supplier price memory, invoice verification gates, a local model diagnostic, supplier rehearsal and the voice workflow. Typecheck, 124 tests across 17 files, lint and production build passed. Verified local English Ogg/Opus transcription, four drafting priorities and three rehearsal prompts. Authenticated local pages showed all five features, two projected receipts and one verified receipt. The primary login returned HTTP 200. Real Hindi, Tamil and Malayalam audio and a disconnected laptop rehearsal remain unverified.
+
+## Spec 013 · On-device negotiation
+
+Buyer workbench and local AI safeguards implemented. Added a break-even alert when unit-price savings disappear at landed cost. See `docs/COMPETITION.md` for setup and rehearsal.
+Typecheck, 116 tests in 16 files, lint and production build passed. Verified the runtime and model checksums. All four local priority prompts returned accepted questions in 1.374–4.119 s. Confirmed fallback with the model stopped and HTTP 200 with drafting controls in an isolated active negotiation. Full laptop network disconnection remains a rehearsal step.
+
+
+## Spec 012 · Channel workspace
+
+T001–T004 passed locally. Inbox, Settings and Orders share the animated navigation. Supplier review requires explicit matching for ambiguous contacts. WaCRM and Resend support signed incoming events and buyer-selected replies. See `docs/DEPLOYMENT_RUNBOOK.md` for configuration.
+
+Typecheck, 109 tests in 15 files, lint and production build passed. Checked 18 authenticated pages in an isolated development workspace, reviewed 360px and 1280px layouts and verified HTTP 200 on the Turbopack login page. Provider requests used offline test responses. T005 needs an HTTPS deployment, accounts and approved contacts.
+
+Spec 011 completed linked delivery and discrepancy queues for PRD §§6.10, 11.1 and 11.5. Overview and Orders share the same tenant-scoped classification in `src/lib/queries.ts`. Typecheck, 106 tests across 15 files, lint and production build passed. All three filters returned successfully with demo orders.
+
+## Floating navigation and populated development demo
+
+The desktop dock includes all eight destinations. Phones show five primary icons plus the full Menu. The sign-in panel uses animated contours, and `src/components/login-wave.tsx` uses 48 randomized sinusoidal offsets to reveal the dashboard. Reduced motion skips the reveal. The workspace and login use ink and paper.
+
+Each new development demo gets an isolated fictional purchase history via `src/lib/demo-workspace.ts` in the owner registration transaction. Production rejects demo login. Normal registrations remain empty. Existing workspaces receive no sample records. Shared order reconciliation moved to `src/lib/sync-reconciliation.ts`.
+
+Isolated HTTP checks covered 18 entry points including all order filters and 19 individual record pages. Desktop and phone renders included populated Overview, Orders and Inbox. Impeccable captured the dock highlight over 260 ms and reduced motion at 0 ms. The first dashboard frame during demo sign-in had the ink layer in place. Separate replay captured the 580 ms wave and immediate reduced-motion state. Typecheck, 107 tests, lint and production build passed.
+
+## Workspace organization
+
+Settings, Inbox and Orders use linked views in `src/components/ui.tsx`. New workspaces start with one purchase prompt. List pages remove duplicate actions, and `src/app/globals.css` stacks labeled record fields on phones. Requirement details group source material under a disclosure.
+
+Verified demo sign-in against isolated SQLite and 15 HTTP requests covering all Settings and Inbox views plus the main lists. Impeccable screenshots of rendered login, fresh Overview, Settings and Inbox were reviewed at 360 and 1280 px. All 107 tests, typecheck, lint and production build passed.
+
+## Local sign-in
+
+`next.config.ts` allows React stack reconstruction in development only. `src/app/(auth)/login/page.tsx` offers a local demo through `src/app/actions/auth.ts`. Each click registers a separate owner with random credentials and a populated sample workspace. Rows persist in local SQLite after logout. The development login response and CSP were verified over HTTP. The local health probe passed after creating `data/uploads`.
 
 ## Where we are
 
 **Phases 1–5, codebase audit fixes, and printable PO / safe CSV export (`006-po-print-export`): complete.**
-All implementation tasks in specs `001`–`006` and `008`–`010` are checked off; spec `007` has only its external T013 rehearsal open. The handoff still lists the live PostgreSQL runtime cutover as outstanding.
+All implementation tasks in specs `001`–`006` and `008`–`011` are checked off; spec `007` has only its external T013 rehearsal open. The handoff still lists the live PostgreSQL runtime cutover as outstanding.
 
 ## Spec 007 implementation
 
@@ -56,7 +140,7 @@ A second pass over auth, validation, negotiation, queries, and health fixed eigh
 | Command | Result |
 | --- | --- |
 | `pnpm typecheck` | clean |
-| `pnpm test` | 15 files, 106 tests passing |
+| `pnpm test` | 15 files, 107 tests passing |
 | `pnpm lint` | clean (0 errors, 0 warnings) |
 | `pnpm build` | passed on 2026-12-10 with 24 app/API routes plus `/_not-found` |
 | `pnpm build --webpack` | passed on 2026-12-06 with the approved Node runtime, 24 app/API routes plus `/_not-found` |
@@ -77,7 +161,7 @@ Foundation & Domain (Phases 1–5 + Audit Hardening)
 - `src/lib/rate-limit.ts`, `src/lib/observability.ts`, `src/app/api/health/route.ts`, `src/app/error.tsx`, `src/app/(app)/app/error.tsx`, `next.config.ts`, `docs/DEPLOYMENT_RUNBOOK.md` — durable DB rate limiting on webhooks/invites, secret-scrubbed telemetry (`system_events`), `/api/health`, recoverable error boundaries, `8mb` Server Action upload limit, hardened CSP + CORP headers, and deployment operations guide.
 
 Tests
-- `tests/` (15 files, 106 tests) covers domain calculations, parsers, LLM guardrails, DB constraints and tenant isolation, server actions and inbound webhooks, CSV serialization and order export, approval and delay counters, team RBAC, session revocation, rate limiting, health, backup/restore, PostgreSQL export parity, and WAL concurrency.
+- `tests/` (15 files, 107 tests) covers domain calculations, parsers, LLM guardrails, DB constraints and tenant isolation, server actions and inbound webhooks, CSV serialization and order export, approval and delay counters, team RBAC, session revocation, rate limiting, health, backup/restore, PostgreSQL export parity, and WAL concurrency.
 
 ## Next
 

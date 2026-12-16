@@ -338,6 +338,8 @@ export const invoiceSchema = z.object({
 });
 
 export const reconcileResolveSchema = z.object({
+  reviewedAt: z.string().min(1),
+  reviewedInvoiceTotal: z.string().regex(/^\d+$/),
   poId: z.string().min(1),
   resolutionNote: z.string().trim().min(3, "Enter a resolution note").max(500),
 });

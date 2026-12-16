@@ -11,3 +11,5 @@ data/
 coverage/
 next-env.d.ts
 *.tsbuildinfo
+
+.local-ai/

@@ -7,3 +7,9 @@
 - [x] T005 Route explicit delay notices in `src/app/api/webhooks/inbound/route.ts` and verify classification and idempotent Inbox delivery in the existing integration tests.
 
 Verification passed with 100 tests, lint, typecheck and the direct Turbopack build. Firefox checked nine routes at 768 px and 360 px, plus buyer sourcing and follow-up. Independent motion review accepted the 360 px Sheet after recapture showed stable background width and immediate reduced-motion states.
+
+- [X] T006 Simplify fresh workspaces, login, list and requirement pages, separate Inbox and Settings views, and verify responsive layouts in `src/app/(app)/app/` and `src/app/globals.css`.
+
+- [X] T007 Implement and capture sidebar and desktop section navigation motion, including keyboard focus and reduced-motion sidebar hover.
+
+- [X] T008 Implement the populated development demo, responsive dock, animated sign-in panel and wave reveal. Verify sample detail routes, delivery filters, layouts and motion.

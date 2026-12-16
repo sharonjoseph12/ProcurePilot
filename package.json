@@ -5,6 +5,10 @@
   "description": "Procurement workspace for Indian MSMEs: requirements, landed-cost quotes, price memory.",
   "scripts": {
     "dev": "next dev",
+    "ai:setup": "bash scripts/local-ai.sh setup",
+    "voice:setup": "bash scripts/voice-setup.sh",
+    "ai:start": "bash scripts/local-ai.sh",
+    "ai:check": "node --import tsx scripts/check-local-ai.mjs",
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",
@@ -31,11 +35,16 @@
   "type": "module",
   "dependencies": {
     "@radix-ui/react-dialog": "^1.3.2",
+    "@tesseract.js-data/eng": "^1.0.0",
     "better-sqlite3": "^13.2.0",
+    "csv-parse": "^7.0.3",
     "drizzle-orm": "^0.45.4",
     "next": "^16.4.6",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "read-excel-file": "^9.3.26",
+    "sharp": "0.35.5",
+    "tesseract.js": "^7.0.0",
     "tw-animate-css": "^1.4.0",
     "zod": "^4.6.7"
   },

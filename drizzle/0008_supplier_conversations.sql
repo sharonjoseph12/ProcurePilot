@@ -1,0 +1,1 @@
+ALTER TABLE `inbound_messages` ADD `requirement_id` text REFERENCES requirements(id) ON DELETE SET NULL;

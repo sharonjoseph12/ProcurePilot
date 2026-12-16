@@ -18,7 +18,6 @@ export default async function AuditPage() {
   return (
     <div className="app-page">
       <PageHeader
-        eyebrow="Audit trail"
         title="Activity"
         description="Append-only record of authentication and procurement changes in this workspace."
       />
@@ -30,7 +29,7 @@ export default async function AuditPage() {
         />
       ) : (
         <div className="table-wrap">
-          <table className="table">
+          <table className="table record-table">
             <thead>
               <tr>
                 <th>Time</th>
@@ -43,14 +42,14 @@ export default async function AuditPage() {
             <tbody>
               {entries.map((entry) => (
                 <tr key={entry.id}>
-                  <td className="num">{formatDateTime(entry.createdAt)}</td>
-                  <td>{entry.userName}</td>
-                  <td>{label(entry.action)}</td>
-                  <td>
+                  <td data-label="Time" className="num">{formatDateTime(entry.createdAt)}</td>
+                  <td data-label="Actor">{entry.userName}</td>
+                  <td data-label="Action">{label(entry.action)}</td>
+                  <td data-label="Entity">
                     {entry.entityType}
                     <div className="meta mono">{entry.entityId.slice(0, 8)}</div>
                   </td>
-                  <td>
+                  <td data-label="Detail">
                     {entry.detail === "{}" ? (
                       <span className="meta">—</span>
                     ) : (

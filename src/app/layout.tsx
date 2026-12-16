@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import { LoginWave } from "@/components/login-wave";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -27,6 +28,7 @@ export default function RootLayout({
         <a className="skip-link" href="#main">
           Skip to content
         </a>
+        <LoginWave />
         {children}
       </body>
     </html>

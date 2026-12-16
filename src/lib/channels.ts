@@ -1,10 +1,12 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { replyAddress, waCrmConfig } from "./provider-events";
 import { z } from "zod";
 import type { IntegrationChannel } from "./db/schema";
 
 export type ChannelStatus = {
   whatsapp: {
     configured: boolean;
+    provider: "WaCRM" | "Meta";
     phoneNumberId: string | null;
     verifyTokenConfigured: boolean;
     appSecretConfigured: boolean;
@@ -15,7 +17,19 @@ export type ChannelStatus = {
   };
 };
 
-export function getChannelStatus(): ChannelStatus {
+export function inboundEndpoint(base = process.env.APP_BASE_URL): string | null {
+  if (!base || !URL.canParse(base)) return null;
+  const url = new URL(base);
+  if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash ||
+      url.pathname !== "/" || !url.hostname.includes(".") ||
+      /(^127\.|^0\.|\.localhost$|\.local$)/i.test(url.hostname)) return null;
+  return url.origin + "/api/webhooks/inbound";
+}
+
+export function getChannelStatus(orgId: string): ChannelStatus {
+  const meta = Boolean(orgId && process.env.WHATSAPP_ORG_ID?.trim() === orgId);
+  const resend = Boolean(orgId && process.env.RESEND_INBOUND_ORG_ID?.trim() === orgId);
+  const crm = waCrmConfig(orgId);
   const whatsappToken = process.env.WHATSAPP_ACCESS_TOKEN?.trim() || "";
   const whatsappPhoneId = process.env.WHATSAPP_PHONE_NUMBER_ID?.trim() || "";
   const verifyToken = process.env.WHATSAPP_VERIFY_TOKEN?.trim() || "";
@@ -26,14 +40,15 @@ export function getChannelStatus(): ChannelStatus {
 
   return {
     whatsapp: {
-      configured: Boolean(whatsappToken && whatsappPhoneId),
-      phoneNumberId: whatsappPhoneId || null,
+      provider: crm ? "WaCRM" : "Meta",
+      configured: Boolean(crm || (meta && whatsappToken && whatsappPhoneId)),
+      phoneNumberId: meta && whatsappPhoneId || null,
       verifyTokenConfigured: Boolean(verifyToken),
       appSecretConfigured: Boolean(appSecret),
     },
     email: {
-      configured: Boolean(resendKey && emailFrom),
-      fromAddress: emailFrom || null,
+      configured: Boolean(resend && resendKey && emailFrom),
+      fromAddress: resend && emailFrom || null,
     },
   };
 }
@@ -47,6 +62,8 @@ export function normalizePhoneNumber(raw: string): string {
 }
 
 export async function sendChannelDispatch(input: {
+  orgId: string;
+  supplierMessage?: boolean;
   channel: IntegrationChannel;
   recipient: string;
   subject?: string;
@@ -54,10 +71,14 @@ export async function sendChannelDispatch(input: {
 }): Promise<
   { ok: true; providerMessageId: string } | { ok: false; error: string }
 > {
+  if (!getChannelStatus(input.orgId)[input.channel].configured) {
+    return { ok: false, error: "Sending is not configured for this workspace. Check channel settings." };
+  }
   if (input.channel === "whatsapp") {
     const token = process.env.WHATSAPP_ACCESS_TOKEN?.trim();
     const phoneId = process.env.WHATSAPP_PHONE_NUMBER_ID?.trim();
-    if (!token || !phoneId) {
+    const crm = waCrmConfig(input.orgId);
+    if (!crm && (!token || !phoneId)) {
       return {
         ok: false,
         error: "WhatsApp Cloud API is not configured (set WHATSAPP_ACCESS_TOKEN and WHATSAPP_PHONE_NUMBER_ID).",
@@ -68,7 +89,21 @@ export async function sendChannelDispatch(input: {
       return { ok: false, error: `Invalid supplier WhatsApp number: ${input.recipient}` };
     }
     try {
-      const res = await fetch(`https://graph.facebook.com/v21.0/${encodeURIComponent(phoneId)}/messages`, {
+      if (crm) {
+        const response = await fetch(`${crm.origin}/api/v1/messages`, {
+          method: "POST", redirect: "error",
+          headers: { Authorization: `Bearer ${crm.key}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ to: `+${to}`, type: "text", text: input.body }),
+          signal: AbortSignal.timeout(15000),
+        });
+        const result = await response.json().catch(() => null);
+        const id = result?.data?.whatsapp_message_id || result?.data?.message_id;
+        if (!response.ok || typeof id !== "string" || !id) {
+          return { ok: false, error: `WaCRM could not confirm delivery to Meta (HTTP ${response.status}). Check WaCRM before retrying.` };
+        }
+        return { ok: true, providerMessageId: id };
+      }
+      const res = await fetch(`https://graph.facebook.com/v21.0/${encodeURIComponent(phoneId!)}/messages`, {
         method: "POST",
         headers: {
           Authorization: `Bearer ${token}`,
@@ -124,6 +159,7 @@ export async function sendChannelDispatch(input: {
       },
       body: JSON.stringify({
         from: fromAddress,
+        reply_to: input.supplierMessage ? replyAddress(input.orgId) : undefined,
         to: [recipient],
         subject: input.subject?.trim() || "ProcurePilot Procurement Message",
         text: input.body,

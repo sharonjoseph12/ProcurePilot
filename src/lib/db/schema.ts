@@ -35,6 +35,7 @@ export type ReconciliationStatus = "matched" | "discrepancy_open" | "resolved";
 export type DocumentKind = "quote" | "invoice";
 export type DocumentStatus = "extracted" | "needs_review" | "confirmed" | "dismissed";
 export type ExtractionProvider =
+  | "local_ocr"
   | "deterministic_pdf"
   | "deterministic_text"
   | "gemini"
@@ -319,6 +320,7 @@ export const negotiationRounds = sqliteTable(
     negotiationId: text("negotiation_id")
       .notNull()
       .references(() => negotiations.id, { onDelete: "cascade" }),
+    inboundId: text("inbound_id").references(() => inboundMessages.id, { onDelete: "restrict" }),
     roundNumber: integer("round_number").notNull(),
     actor: text("actor").$type<RoundActor>().notNull(),
     kind: text("kind").$type<RoundKind>().notNull(),
@@ -346,6 +348,7 @@ export const negotiationRounds = sqliteTable(
   (table) => [
     index("rounds_org_neg_idx").on(table.orgId, table.negotiationId, table.roundNumber),
     uniqueIndex("rounds_neg_num_idx").on(table.negotiationId, table.roundNumber),
+    uniqueIndex("rounds_inbound_idx").on(table.orgId, table.inboundId),
   ],
 );
 
@@ -571,6 +574,7 @@ export const inboundMessages = sqliteTable(
       .references(() => organizations.id, { onDelete: "cascade" }),
     channel: text("channel").$type<IntegrationChannel>().notNull(),
     externalMessageId: text("external_message_id").notNull(),
+    requirementId: text("requirement_id").references(() => requirements.id, { onDelete: "set null" }),
     senderAddress: text("sender_address").notNull(),
     supplierId: text("supplier_id").references(() => suppliers.id, {
       onDelete: "set null",
@@ -711,7 +715,21 @@ export const auditLog = sqliteTable(
   (table) => [index("audit_org_created_idx").on(table.orgId, table.createdAt)],
 );
 
+export const priceHistory = sqliteTable("price_history", {
+  id: text("id").primaryKey(),
+  orgId: text("org_id").notNull().references(() => organizations.id, { onDelete: "cascade" }),
+  createdBy: text("created_by").notNull().references(() => users.id),
+  product: text("product").notNull(),
+  productKey: text("product_key").notNull(),
+  unit: text("unit").notNull(),
+  unitPaise: integer("unit_paise").notNull(),
+  supplier: text("supplier").notNull(),
+  date: text("date").notNull(),
+  createdAt: text("created_at").notNull(),
+}, t => [uniqueIndex("price_history_observation").on(t.orgId,t.productKey,t.unit,t.supplier,t.date,t.unitPaise)]);
+
 export const schema = {
+  priceHistory,
   organizations,
   users,
   sessions,

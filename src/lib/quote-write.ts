@@ -77,6 +77,7 @@ export function insertQuoteRecord(
       .set({ status: "quoted", updatedAt: now })
       .where(
         and(
+          eq(requirements.orgId, input.orgId),
           eq(requirements.id, input.requirement.id),
           eq(requirements.status, "sourcing"),
         ),

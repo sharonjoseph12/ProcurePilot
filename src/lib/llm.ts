@@ -13,6 +13,7 @@ export type LlmStatus = {
 };
 
 export function getLlmStatus(): LlmStatus {
+  if (process.env.LOCAL_AI === "true") return { configured: false, provider: null, model: null };
   const geminiKey = process.env.GEMINI_API_KEY?.trim();
   if (geminiKey) {
     return {

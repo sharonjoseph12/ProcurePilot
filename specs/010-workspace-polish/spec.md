@@ -16,3 +16,9 @@ Workspace navigation and key routes render at 360 px, tablet, and desktop withou
 ## Delivery notice review
 
 A clear inbound supplier delay notice naming exactly one issued, open PO is linked in Inbox when the sender uniquely matches that order's supplier. The buyer reviews the notice on the order. An unmatched notice remains visible in Inbox. The notice does not change the order or any quote outreach status. Replayed provider messages produce one inbox notification.
+
+Settings and Inbox show one linked view at a time. Fresh workspaces prioritize creating a requirement. Mobile lists keep field labels with values.
+
+A shared marker follows pointer and keyboard navigation while the current destination stays legible. Reduced motion shows the target immediately.
+
+The user-requested development demo creates isolated fictional procurement records. Normal registration stays empty. Successful sign-in reveals the workspace with one curved edge. Desktop and mobile navigation use a floating bottom dock, with every destination available through the phone menu.

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { Badge, Card, SourceNote } from "@/components/ui";
+import { Card, SourceNote } from "@/components/ui";
 import type { Benchmark } from "@/lib/benchmark";
 import { formatINR } from "@/lib/format";
 import {
@@ -12,10 +12,10 @@ import {
 } from "@/lib/negotiation";
 
 const PRIORITIES: Array<{ id: EvaluationPriority; label: string }> = [
-  { id: "balanced", label: "Balanced value" },
-  { id: "lowest_cost", label: "Lowest landed cost" },
-  { id: "fastest_delivery", label: "Fastest delivery" },
-  { id: "verified_terms", label: "Verified & credit terms" },
+  { id: "balanced", label: "Balanced" },
+  { id: "lowest_cost", label: "Lowest cost" },
+  { id: "fastest_delivery", label: "Fastest" },
+  { id: "verified_terms", label: "Trust & credit" },
 ];
 
 export function SupplierEvaluator({
@@ -31,94 +31,83 @@ export function SupplierEvaluator({
   const ranked = evaluateSuppliersForRequirement(candidates, benchmark, priority);
   const top = ranked[0];
 
-  if (ranked.length === 0) return null;
+  const held = candidates.filter((item) => item.blocker);
+  const noDelivery = priority === "fastest_delivery" && top?.deliveryDays === null;
+  const lowest = Math.min(...ranked.map(item => item.effectiveLandedTotalPaise));
+  const highest = Math.max(1, ...ranked.map(item => item.effectiveLandedTotalPaise));
 
   return (
-    <Card
-      title="Supplier evaluation & recommendation"
-      description="Compares latest negotiated offers alongside initial quotes. Missing history is never penalized."
-      actions={
-        <div className="row" role="group" aria-label="Evaluation priority">
-          {PRIORITIES.map((option) => (
-            <button
-              key={option.id}
-              type="button"
-              className={`btn btn-sm ${priority === option.id ? "" : "btn-ghost"}`}
-              onClick={() => setPriority(option.id)}
-            >
-              {option.label}
-            </button>
-          ))}
-        </div>
-      }
-    >
+    <Card title="Compare supplier offers" className="offer-review">
       {top ? (
-        <div
-          className="card card-tight stack-sm"
-          style={{ background: "var(--wash)", marginBottom: "1rem" }}
-        >
-          <div className="spread">
-            <div>
-              <p className="eyebrow">Recommended under {PRIORITIES.find((p) => p.id === priority)?.label}</p>
-              <strong style={{ fontSize: "1.05rem" }}>{top.supplierName}</strong>
-            </div>
-            <Badge tone="solid">
-              {formatINR(top.effectiveLandedUnitPaise)} / {unit}
-            </Badge>
+        <>
+          <div className="offer-priorities" role="group" aria-label="Evaluation priority">
+            {PRIORITIES.map((option) => (
+              <button
+                key={option.id}
+                type="button"
+                aria-pressed={priority === option.id}
+                onClick={() => setPriority(option.id)}
+              >
+                {option.label}
+              </button>
+            ))}
           </div>
-          <p className="meta">{top.tradeOffSummary}</p>
-        </div>
-      ) : null}
-
-      <div className="stack-sm">
-        {ranked.map((item) => (
-          <div
-            key={item.quoteId}
-            className="spread"
-            style={{
-              padding: "0.7rem 0",
-              borderBottom: "1px solid var(--line)",
-              alignItems: "flex-start",
-            }}
-          >
-            <div className="stack-sm" style={{ gap: "0.25rem", maxWidth: "66ch" }}>
-              <div className="row">
-                <span className="mono" style={{ fontWeight: 650 }}>
-                  #{item.rank}
-                </span>
-                <Link className="link" href={`/app/suppliers/${item.supplierId}`}>
-                  {item.supplierName}
-                </Link>
-                {item.negotiationId ? (
-                  <Link className="link-button" href={`/app/negotiations/${item.negotiationId}`}>
-                    Negotiation ({item.roundCount} round{item.roundCount === 1 ? "" : "s"})
+          <div className="offer-lead" role="status">
+            <p className="eyebrow">{noDelivery ? "Delivery unknown" : ranked.length === 1
+              ? "Single offer" : "Ranked first · " + PRIORITIES.find(p => p.id === priority)?.label}</p>
+            <h3>{noDelivery ? "Ask for delivery dates" : top.supplierName}</h3>
+            <p className="meta">{noDelivery ? "Sorted by order total until a supplier confirms timing." : top.tradeOffSummary}</p>
+          </div>
+          <p className="eyebrow">Landed order totals</p>
+          <ol>
+            {ranked.map((item) => (
+              <li key={item.quoteId}>
+                <div className="spread">
+                  <Link className="link" href={item.negotiationId
+                    ? "/app/negotiations/" + item.negotiationId
+                    : "/app/suppliers/" + item.supplierId}>
+                    {item.supplierName}
                   </Link>
-                ) : (
-                  <span className="meta">Initial quote</span>
-                )}
-              </div>
-              <p className="meta">{item.tradeOffSummary}</p>
-            </div>
-            <div style={{ textAlign: "right" }}>
-              <div className="mono">
-                <strong>{formatINR(item.effectiveLandedUnitPaise)}</strong> / {unit}
-              </div>
-              <div className="meta mono">{formatINR(item.effectiveLandedTotalPaise)} total</div>
-              {item.savingsUnitPaise > 0 ? (
-                <div className="meta mono">
-                  Saved {formatINR(item.savingsUnitPaise)}/{unit}
+                  <strong className="mono">{formatINR(item.effectiveLandedTotalPaise)}</strong>
                 </div>
+                <span className="bar-track" aria-hidden><i style={{width: (100 * item.effectiveLandedTotalPaise / highest) + "%"}} /></span>
+                <div className="spread meta">
+                  <span>{formatINR(item.effectiveLandedUnitPaise)} / {unit} · {item.deliveryDays === null ? "Delivery unknown" : item.deliveryDays + " days"}</span>
+                  <span>{item.effectiveLandedTotalPaise > lowest
+                    ? "+" + formatINR(item.effectiveLandedTotalPaise - lowest) + " vs lowest"
+                    : item.roundCount ? "Round " + item.roundCount : "Initial quote"}</span>
+                </div>
+                {item.rank > 1 || noDelivery ? (
+                  <details>
+                    <summary>Review terms</summary>
+                    <p className="meta">{item.tradeOffSummary}</p>
+                  </details>
+                ) : null}
+              </li>
+            ))}
+          </ol>
+          <SourceNote>
+            Balanced ranking weighs cost, delivery speed, verification and credit.
+            Late deliveries and defects count only when measured.
+          </SourceNote>
+        </>
+      ) : <p role="status">No offers are ready to compare.</p>}
+      {held.length > 0 ? (
+        <section className="offer-held">
+          <h3>Outside the ranking ({held.length})</h3>
+          {held.map(item => (
+            <div key={item.quoteId}>
+              <strong>{item.supplierName}</strong>
+              <p className="meta">{item.blocker}</p>
+              {item.negotiationId ? (
+                <Link className="link-button" href={"/app/negotiations/" + item.negotiationId}>
+                  Review negotiation
+                </Link>
               ) : null}
             </div>
-          </div>
-        ))}
-      </div>
-
-      <SourceNote>
-        Delivery reliability and defect rates reflect verified purchase-order receipts and
-        inspections where available; unmeasured suppliers are kept neutral and labelled not yet
-        measured.
-      </SourceNote>
+          ))}
+        </section>
+      ) : null}
     </Card>
   );
 }

@@ -7,16 +7,21 @@ import { and, eq, ne, sql } from "drizzle-orm";
 import { actionError, type ActionState } from "@/lib/action-state";
 import { writeAudit } from "@/lib/audit";
 import { computeBenchmark } from "@/lib/benchmark";
+import { localQuestion } from "@/lib/local-negotiation";
 import { getDb } from "@/lib/db";
 import {
+  inboundMessages,
   negotiationRounds,
   negotiations,
   organizations,
   quotes,
   requirements,
   suppliers,
+  users,
 } from "@/lib/db/schema";
-import { formatINR } from "@/lib/format";
+import { formatINR, todayIST } from "@/lib/format";
+import { agreementReview } from "@/lib/agreement-review";
+import { offerBlocker } from "@/lib/offer-review";
 import { computeLandedCost } from "@/lib/money";
 import {
   buildSupplierNegotiationProfile,
@@ -111,7 +116,7 @@ export async function startNegotiation(
   const metrics = getSupplierMetrics(user.orgId, quote.supplierId);
   const profile = buildSupplierNegotiationProfile(pastRecords, metrics.quoteCount);
   const benchmark = computeBenchmark(
-    getBenchmarkObservations(user.orgId, requirement.productKey),
+    getBenchmarkObservations(user.orgId, requirement.productKey, requirement.unit),
   );
   const creditDays = parseCreditDays(quote.paymentTerms);
   const strategy = deriveStrategy({
@@ -277,7 +282,17 @@ export async function recordNegotiationRound(
   const parsed = parseForm(negotiationRoundSchema, formData);
   if (!parsed.ok) return parsed;
 
+  const inboundId = formData.get("inboundId");
+  if (inboundId !== null && (typeof inboundId !== "string" || !inboundId ||
+      parsed.data.actor !== "supplier" || parsed.data.kind !== "supplier_offer" ||
+      formData.get("reviewedReply") !== "yes")) {
+    return actionError("Check the source and confirm the supplier’s revised terms.");
+  }
   const data = parsed.data;
+  if ((data.kind === "supplier_offer" && data.actor !== "supplier") ||
+      (data.kind === "counteroffer" && data.actor !== "buyer")) {
+    return actionError("Choose a round type that matches the party.");
+  }
   const db = getDb();
   const negotiation = db
     .select()
@@ -348,10 +363,40 @@ export async function recordNegotiationRound(
       return;
     }
 
+    if (String(latest.roundCount) !== formData.get("expectedRound")) {
+      txError = "A newer round is available. Refresh and review it before recording your terms.";
+      return;
+    }
+
+    if (inboundId) {
+      const request = tx.select().from(requirements)
+        .where(and(eq(requirements.orgId, user.orgId), eq(requirements.id, latest.requirementId))).get();
+      if (!request || request.updatedAt !== requirement.updatedAt ||
+          ["approved", "closed", "cancelled"].includes(request.status)) {
+        txError = "Requirement changed. Refresh before recording the reply.";
+        return;
+      }
+      const source = tx.select().from(inboundMessages)
+        .where(and(eq(inboundMessages.orgId, user.orgId), eq(inboundMessages.id, inboundId))).get();
+      if (!source || source.status !== "pending_review" || source.supplierId !== latest.supplierId ||
+          (source.requirementId !== null && source.requirementId !== latest.requirementId)) {
+        txError = "This reply has been reviewed or does not match this negotiation. Reopen the inbox.";
+        return;
+      }
+      tx.update(inboundMessages).set({ status: "confirmed", requirementId: latest.requirementId })
+        .where(and(eq(inboundMessages.orgId, user.orgId), eq(inboundMessages.id, source.id))).run();
+      writeAudit(tx, {
+        orgId: user.orgId, userId: user.id, action: "inbound.confirm_revision",
+        entityType: "inbound_message", entityId: inboundId,
+        detail: { negotiationId: latest.id, roundId },
+      });
+    }
+
     const nextRound = latest.roundCount + 1;
     tx.insert(negotiationRounds)
       .values({
         id: roundId,
+        inboundId,
         orgId: user.orgId,
         negotiationId: latest.id,
         roundNumber: nextRound,
@@ -371,7 +416,7 @@ export async function recordNegotiationRound(
         creditDays: resolvedCreditDays,
         moq: data.moq,
         qualityTerms: data.qualityTerms,
-        message: data.message,
+        message: inboundId ? "" : data.message,
         rationale: data.rationale,
         createdBy: user.id,
         createdAt: now,
@@ -395,7 +440,7 @@ export async function recordNegotiationRound(
         roundCount: nextRound,
         updatedAt: now,
       })
-      .where(eq(negotiations.id, latest.id))
+      .where(and(eq(negotiations.orgId, user.orgId), eq(negotiations.id, latest.id)))
       .run();
 
     writeAudit(tx, {
@@ -405,6 +450,7 @@ export async function recordNegotiationRound(
       entityType: "negotiation",
       entityId: latest.id,
       detail: {
+        inboundId,
         roundNumber: nextRound,
         actor: data.actor,
         kind: data.kind,
@@ -412,12 +458,11 @@ export async function recordNegotiationRound(
         landedUnitPaise: landed.landedUnitPaise,
       },
     });
-  });
+  }, { behavior: "immediate" });
 
   if (txError) return actionError(txError);
-
   revalidateNegotiationPaths(negotiation.requirementId, negotiation.supplierId, negotiation.id);
-  redirect(`/app/negotiations/${negotiation.id}`);
+  redirect(`/app/negotiations/${negotiation.id}` + (inboundId ? `#round-${negotiation.roundCount + 1}` : ""));
 }
 
 export async function submitAgreement(
@@ -435,114 +480,144 @@ export async function submitAgreement(
     return actionError("Select a negotiation or quote to approve.");
   }
 
-  const db = getDb();
-  const org = db
-    .select()
-    .from(organizations)
-    .where(eq(organizations.id, user.orgId))
-    .get();
-  if (!org) return actionError("Organization not found.");
+  const result = getDb().transaction((tx) => {
+    const actor = tx.select({ role: users.role, disabled: users.disabledAt }).from(users)
+      .where(and(eq(users.orgId, user.orgId), eq(users.id, user.id))).get();
+    if (!actor || actor.disabled || actor.role !== user.role) {
+      return actionError("Your workspace access changed. Sign in again.");
+    }
+    if (quoteId && negotiationId) return actionError("Select only one offer to review.");
+    const org = tx
+      .select()
+      .from(organizations)
+      .where(eq(organizations.id, user.orgId))
+      .get();
+    if (!org) return actionError("Organization not found.");
 
-  const negotiation = negotiationId
-    ? db
-        .select()
-        .from(negotiations)
-        .where(and(eq(negotiations.orgId, user.orgId), eq(negotiations.id, negotiationId)))
-        .get()
-    : db
-        .select()
-        .from(negotiations)
-        .where(and(eq(negotiations.orgId, user.orgId), eq(negotiations.quoteId, quoteId)))
-        .get();
+    const negotiation = negotiationId
+      ? tx
+          .select()
+          .from(negotiations)
+          .where(and(eq(negotiations.orgId, user.orgId), eq(negotiations.id, negotiationId)))
+          .get()
+      : tx
+          .select()
+          .from(negotiations)
+          .where(and(eq(negotiations.orgId, user.orgId), eq(negotiations.quoteId, quoteId)))
+          .get();
 
-  const targetQuote = negotiation
-    ? db
-        .select()
-        .from(quotes)
-        .where(and(eq(quotes.orgId, user.orgId), eq(quotes.id, negotiation.quoteId)))
-        .get()
-    : db
-        .select()
-        .from(quotes)
-        .where(and(eq(quotes.orgId, user.orgId), eq(quotes.id, quoteId)))
-        .get();
+    if (negotiationId && !negotiation) return actionError("Negotiation not found.");
+    const targetQuote = negotiation
+      ? tx
+          .select()
+          .from(quotes)
+          .where(and(eq(quotes.orgId, user.orgId), eq(quotes.id, negotiation.quoteId)))
+          .get()
+      : tx
+          .select()
+          .from(quotes)
+          .where(and(eq(quotes.orgId, user.orgId), eq(quotes.id, quoteId)))
+          .get();
 
-  if (!targetQuote) return actionError("Quote not found.");
+    if (!targetQuote) return actionError("Quote not found.");
 
-  const requirement = db
-    .select()
-    .from(requirements)
-    .where(
-      and(
-        eq(requirements.orgId, user.orgId),
-        eq(requirements.id, targetQuote.requirementId),
-      ),
-    )
-    .get();
-  if (!requirement) return actionError("Requirement not found.");
-  if (
-    requirement.status === "approved" ||
-    requirement.status === "closed" ||
-    requirement.status === "cancelled"
-  ) {
-    return actionError(`Requirement is already ${requirement.status}.`);
-  }
+    const requirement = tx
+      .select()
+      .from(requirements)
+      .where(
+        and(
+          eq(requirements.orgId, user.orgId),
+          eq(requirements.id, targetQuote.requirementId),
+        ),
+      )
+      .get();
+    if (!requirement) return actionError("Requirement not found.");
+    if (
+      requirement.status === "approved" ||
+      requirement.status === "closed" ||
+      requirement.status === "cancelled"
+    ) {
+      return actionError(`Requirement is already ${requirement.status}.`);
+    }
 
-  if (negotiation && negotiation.status === "agreed") {
-    return actionError("This negotiation is already approved.");
-  }
-  if (
-    negotiation &&
-    negotiation.status !== "active" &&
-    negotiation.status !== "pending_approval"
-  ) {
-    return actionError("Reopen the negotiation before approving it.");
-  }
+    if (negotiation && negotiation.status === "agreed") {
+      return actionError("This negotiation is already approved.");
+    }
+    if (
+      negotiation &&
+      negotiation.status !== "active" &&
+      negotiation.status !== "pending_approval"
+    ) {
+      return actionError("Reopen the negotiation before approving it.");
+    }
 
-  const conflicting = db
-    .select({ id: negotiations.id })
-    .from(negotiations)
-    .where(
-      and(
-        eq(negotiations.orgId, user.orgId),
-        eq(negotiations.requirementId, requirement.id),
-        sql`${negotiations.status} in ('agreed','pending_approval')`,
-        negotiation ? ne(negotiations.id, negotiation.id) : undefined,
-      ),
-    )
-    .get();
-  if (conflicting) {
-    return actionError(
-      "Another supplier offer for this requirement is already approved or awaiting owner approval.",
-    );
-  }
+    const lastRound = negotiation && negotiation.roundCount > 0
+      ? tx.select({ kind: negotiationRounds.kind }).from(negotiationRounds)
+          .where(and(
+            eq(negotiationRounds.orgId, user.orgId),
+            eq(negotiationRounds.negotiationId, negotiation.id),
+            eq(negotiationRounds.roundNumber, negotiation.roundCount),
+          )).get()
+      : null;
+    const blocker = offerBlocker(targetQuote, requirement.quantity, todayIST(), negotiation, lastRound?.kind);
+    if (blocker) return actionError(blocker);
 
-  const effectiveTotal = negotiation
-    ? negotiation.currentLandedTotalPaise
-    : targetQuote.landedTotalPaise;
-  const effectiveUnit = negotiation
-    ? negotiation.currentLandedUnitPaise
-    : targetQuote.landedUnitPaise;
-  const effectiveMaxUnit = negotiation ? negotiation.maxUnitPaise : requirement.maxUnitPaise;
+    const supplier = tx.select({ name: suppliers.name }).from(suppliers)
+      .where(and(eq(suppliers.orgId, user.orgId), eq(suppliers.id, targetQuote.supplierId))).get();
+    if (!supplier) return actionError("Supplier not found.");
+    const review = agreementReview(requirement, targetQuote, negotiation ?? null,
+      org.approvalThresholdPaise, user.role, supplier.name);
+    if (review.error) return actionError(review.error);
+    if (review.version !== formData.get("reviewVersion") || (quoteId && negotiation)) {
+      return actionError("The offer or approval terms changed. Refresh and review the latest terms before submitting.");
+    }
+    if (negotiation?.status === "pending_approval" && user.role !== "owner") {
+      return actionError("This offer is awaiting an owner’s decision.");
+    }
 
-  const decision = evaluatePolicy({
-    landedTotalPaise: effectiveTotal,
-    landedUnitPaise: effectiveUnit,
-    maxUnitPaise: effectiveMaxUnit,
-    approvalThresholdPaise: org.approvalThresholdPaise,
-    role: user.role,
-    overrideReason,
-  });
+    const conflicting = tx
+      .select({ id: negotiations.id })
+      .from(negotiations)
+      .where(
+        and(
+          eq(negotiations.orgId, user.orgId),
+          eq(negotiations.requirementId, requirement.id),
+          sql`${negotiations.status} in ('agreed','pending_approval')`,
+          negotiation ? ne(negotiations.id, negotiation.id) : undefined,
+        ),
+      )
+      .get();
+    if (conflicting) {
+      return actionError(
+        "Another supplier offer for this requirement is already approved or awaiting owner approval.",
+      );
+    }
 
-  if (!decision.allowed) {
-    return actionError(decision.reason);
-  }
+    const effectiveTotal = negotiation
+      ? negotiation.currentLandedTotalPaise
+      : targetQuote.landedTotalPaise;
+    const effectiveUnit = negotiation
+      ? negotiation.currentLandedUnitPaise
+      : targetQuote.landedUnitPaise;
+    const effectiveMaxUnit = negotiation ? negotiation.maxUnitPaise : requirement.maxUnitPaise;
 
-  const now = new Date().toISOString();
-  const nextStatus = decision.decision === "pending_approval" ? "pending_approval" : "agreed";
-  let resolvedNegotiationId = negotiation?.id ?? "";
+    const decision = evaluatePolicy({
+      landedTotalPaise: effectiveTotal,
+      landedUnitPaise: effectiveUnit,
+      maxUnitPaise: effectiveMaxUnit,
+      approvalThresholdPaise: org.approvalThresholdPaise,
+      role: user.role,
+      overrideReason,
+    });
 
-  db.transaction((tx) => {
+    if (!decision.allowed) {
+      return actionError(decision.reason);
+    }
+
+    const now = new Date().toISOString();
+    const nextStatus = decision.decision === "pending_approval" ? "pending_approval" : "agreed";
+    let resolvedNegotiationId = negotiation?.id ?? "";
+
     if (!negotiation) {
       resolvedNegotiationId = randomUUID();
       const { pastRecords } = getSupplierNegotiationHistory(
@@ -552,7 +627,7 @@ export async function submitAgreement(
       const metrics = getSupplierMetrics(user.orgId, targetQuote.supplierId);
       const profile = buildSupplierNegotiationProfile(pastRecords, metrics.quoteCount);
       const benchmark = computeBenchmark(
-        getBenchmarkObservations(user.orgId, requirement.productKey),
+        getBenchmarkObservations(user.orgId, requirement.productKey, requirement.unit),
       );
       const creditDays = parseCreditDays(targetQuote.paymentTerms);
       const strategy = deriveStrategy({
@@ -627,14 +702,14 @@ export async function submitAgreement(
           outcomeNote: outcomeNote || negotiation.outcomeNote,
           updatedAt: now,
         })
-        .where(eq(negotiations.id, negotiation.id))
+        .where(and(eq(negotiations.orgId, user.orgId), eq(negotiations.id, negotiation.id)))
         .run();
     }
 
     if (nextStatus === "agreed") {
       tx.update(requirements)
         .set({ status: "approved", updatedAt: now })
-        .where(eq(requirements.id, requirement.id))
+        .where(and(eq(requirements.orgId, user.orgId), eq(requirements.id, requirement.id)))
         .run();
     } else if (nextStatus === "pending_approval") {
       recordNotification(tx, {
@@ -666,16 +741,16 @@ export async function submitAgreement(
         approvalThresholdPaise: org.approvalThresholdPaise,
         overrideReason,
         policyReason: decision.reason,
+        reviewVersion: review.version,
+        reviewedRound: review.round,
       },
     });
-  });
+    return { requirementId: requirement.id, supplierId: targetQuote.supplierId, id: resolvedNegotiationId };
+  }, { behavior: "immediate" });
 
-  revalidateNegotiationPaths(
-    requirement.id,
-    targetQuote.supplierId,
-    resolvedNegotiationId,
-  );
-  redirect(`/app/negotiations/${resolvedNegotiationId}`);
+  if ("ok" in result) return result;
+  revalidateNegotiationPaths(result.requirementId, result.supplierId, result.id);
+  redirect(`/app/negotiations/${result.id}`);
 }
 
 export async function returnNegotiationToActive(
@@ -808,4 +883,27 @@ export async function closeNegotiation(
 
   revalidateNegotiationPaths(negotiation.requirementId, negotiation.supplierId, negotiation.id);
   redirect(`/app/negotiations/${negotiation.id}`);
+}
+
+export async function draftLocalQuestion(priority: string) {
+  const user = await requireUser();
+  if (user.role !== "owner" && user.role !== "buyer") return null;
+  return localQuestion(priority);
+}
+
+export async function rehearseScenario(negotiationId: string, scenario: string) {
+  const user = await requireUser();
+  if ((user.role !== "owner" && user.role !== "buyer") || typeof negotiationId !== "string") return null;
+  const deal = getDb().select({ supplierId: negotiations.supplierId }).from(negotiations)
+    .where(and(eq(negotiations.orgId, user.orgId), eq(negotiations.id, negotiationId),
+      eq(negotiations.status, "active"))).get();
+  if (!deal) return null;
+  const history = getSupplierNegotiationHistory(user.orgId, deal.supplierId, negotiationId);
+  const past = history.pastRecords.filter(item => item.status === "agreed");
+  const priority = scenario === "credit-terms" ? "credit" : scenario === "freight-waiver" ? "freight" : "price";
+  const seen = past.some(item => priority === "credit"
+    ? (item.finalCreditDays ?? 0) > (item.initialCreditDays ?? 0)
+    : priority === "freight" ? item.initialTransportPaise > 0 && item.finalTransportPaise === 0
+    : item.finalLandedUnitPaise < item.initialLandedUnitPaise);
+  return localQuestion(priority, past.length < 2 ? "limited" : seen ? "familiar" : "unseen");
 }

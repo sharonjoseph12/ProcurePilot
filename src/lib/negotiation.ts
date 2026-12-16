@@ -101,6 +101,7 @@ export type EvaluationPriority =
   | "verified_terms";
 
 export type SupplierCandidate = {
+  blocker: string | null;
   quoteId: string;
   negotiationId: string | null;
   negotiationStatus: NegotiationStatus | null;
@@ -154,16 +155,17 @@ export function baseUnitForLandedTarget(
   gstRateBp: number,
   gstIncluded: boolean,
   extrasPaise: Paise,
+  rounding: "budget" | "nearest" = "budget",
 ): Paise {
   const targetTotal = targetLandedUnitPaise * quantity;
   const netAfterExtras = Math.max(quantity, targetTotal - extrasPaise);
-  if (gstIncluded || gstRateBp === 0) {
-    return Math.max(1, roundHalfUp(netAfterExtras, quantity));
-  }
-  return Math.max(
-    1,
-    roundHalfUp(netAfterExtras * 10_000, quantity * (10_000 + gstRateBp)),
-  );
+  const rate = gstIncluded ? 0 : gstRateBp;
+  const candidate = roundHalfUp(netAfterExtras * 10_000, quantity * (10_000 + rate));
+  if (rounding === "nearest") return Math.max(1, candidate);
+  // Rounding to a whole paise per unit can overshoot the order budget.
+  const base = candidate * quantity;
+  const total = base + roundHalfUp(base * rate, 10_000) + extrasPaise;
+  return Math.max(1, total > targetTotal ? candidate - 1 : candidate);
 }
 
 export function buildSupplierNegotiationProfile(
@@ -543,6 +545,15 @@ export function buildSimulatorScenarios(input: {
     ),
   );
 
+  if (profile.agreedCount >= 2 && profile.averageConcessionBp && profile.averageConcessionBp < 10000) {
+    const replayTarget = roundHalfUp(initialLandedUnitPaise * (10000 - profile.averageConcessionBp), 10000);
+    const replayPrice = baseUnitForLandedTarget(replayTarget, quantity, baseline.gstRateBp, baseline.gstIncluded, extras, "nearest");
+    if (replayPrice < baseline.unitPricePaise) {
+      scenarios.push(makeScenario("history", "Replay past concessions",
+        `Apply the average landed reduction of ${(profile.averageConcessionBp / 100).toFixed(2)}% across ${profile.agreedCount} agreements with this supplier to the original quote. Current charges stay fixed.`,
+        { unitPricePaise: replayPrice }));
+    }
+  }
   const nextCredit = Math.max(30, (baseline.creditDays ?? 0) + 15);
   const modestUnit = Math.max(1, roundHalfUp(baseline.unitPricePaise * 98, 100));
   scenarios.push(
@@ -566,6 +577,7 @@ export function buildSimulatorScenarios(input: {
 }
 
 export function generateCounterofferMessage(input: {
+  question?: string | null;
   supplierName: string;
   contactName?: string;
   productName: string;
@@ -590,12 +602,8 @@ export function generateCounterofferMessage(input: {
     `- Freight: ${input.transportPaise === 0 ? "Included / ₹0" : `${formatINR(input.transportPaise)} total`}`,
   ];
 
-  if (input.packagingPaise > 0) {
-    lines.push(`- Packaging: ${formatINR(input.packagingPaise)} total`);
-  }
-  if (input.otherPaise > 0) {
-    lines.push(`- Other charges: ${formatINR(input.otherPaise)} total`);
-  }
+  lines.push(`- Packaging: ${formatINR(input.packagingPaise)} total`);
+  lines.push(`- Other charges: ${formatINR(input.otherPaise)} total`);
   if (input.deliveryDays !== null) {
     lines.push(`- Delivery timeline: within ${input.deliveryDays} days`);
   }
@@ -607,12 +615,12 @@ export function generateCounterofferMessage(input: {
     );
   }
   if (input.moq !== null) {
-    lines.push(`- Order quantity / MOQ: ${input.moq.toLocaleString("en-IN")} ${input.unit}`);
+    lines.push(`- Minimum order: ${input.moq.toLocaleString("en-IN")} ${input.unit}`);
   }
   if (input.qualityTerms) {
     lines.push(`- Quality terms: ${input.qualityTerms}`);
   }
-  lines.push("Please confirm if these terms work for you so we can move ahead with approval.");
+  lines.push(input.question ?? "Please confirm if these terms work for you so we can move ahead with approval.");
   return lines.join("\n");
 }
 
@@ -692,15 +700,16 @@ export function evaluatePolicy(input: {
 }
 
 export function evaluateSuppliersForRequirement(
-  candidates: SupplierCandidate[],
+  offers: SupplierCandidate[],
   benchmark: Benchmark | null,
   priority: EvaluationPriority,
 ): EvaluatedCandidate[] {
+  const candidates = offers.filter((offer) => !offer.blocker);
   if (candidates.length === 0) return [];
   const showBenchmark = benchmark !== null && benchmark.confidence !== "insufficient";
 
-  const minCost = Math.min(...candidates.map((c) => c.effectiveLandedUnitPaise));
-  const maxCost = Math.max(...candidates.map((c) => c.effectiveLandedUnitPaise));
+  const minCost = Math.min(...candidates.map((c) => c.effectiveLandedTotalPaise));
+  const maxCost = Math.max(...candidates.map((c) => c.effectiveLandedTotalPaise));
   const knownDeliveries = candidates
     .map((c) => c.deliveryDays)
     .filter((d): d is number => d !== null);
@@ -713,7 +722,7 @@ export function evaluateSuppliersForRequirement(
 
   const balancedPenalty = (c: SupplierCandidate): number => {
     const costSpan = Math.max(1, maxCost - minCost);
-    const costTerm = ((c.effectiveLandedUnitPaise - minCost) * 6000) / costSpan;
+    const costTerm = ((c.effectiveLandedTotalPaise - minCost) * 6000) / costSpan;
     const deliveryVal = c.deliveryDays ?? medianDelivery;
     const deliverySpan = Math.max(1, maxDelivery - minDelivery);
     const deliveryTerm =
@@ -743,14 +752,14 @@ export function evaluateSuppliersForRequirement(
   const sorted = [...candidates].sort((a, b) => {
     if (priority === "lowest_cost") {
       return (
-        a.effectiveLandedUnitPaise - b.effectiveLandedUnitPaise ||
+        a.effectiveLandedTotalPaise - b.effectiveLandedTotalPaise ||
         (a.deliveryDays ?? 9999) - (b.deliveryDays ?? 9999)
       );
     }
     if (priority === "fastest_delivery") {
       return (
         (a.deliveryDays ?? 9999) - (b.deliveryDays ?? 9999) ||
-        a.effectiveLandedUnitPaise - b.effectiveLandedUnitPaise
+        a.effectiveLandedTotalPaise - b.effectiveLandedTotalPaise
       );
     }
     if (priority === "verified_terms") {
@@ -759,19 +768,16 @@ export function evaluateSuppliersForRequirement(
       return (
         av - bv ||
         (b.creditDays ?? 0) - (a.creditDays ?? 0) ||
-        a.effectiveLandedUnitPaise - b.effectiveLandedUnitPaise
+        a.effectiveLandedTotalPaise - b.effectiveLandedTotalPaise
       );
     }
     return (
       balancedPenalty(a) - balancedPenalty(b) ||
-      a.effectiveLandedUnitPaise - b.effectiveLandedUnitPaise
+      a.effectiveLandedTotalPaise - b.effectiveLandedTotalPaise
     );
   });
 
-  const cheapest = sorted.reduce((best, cur) =>
-    cur.effectiveLandedUnitPaise < best.effectiveLandedUnitPaise ? cur : best,
-  );
-
+  const cheapest = sorted.find(c => c.effectiveLandedTotalPaise === minCost)!;
   return sorted.map((candidate, index) => {
     const savingsUnitPaise =
       candidate.initialLandedUnitPaise - candidate.effectiveLandedUnitPaise;
@@ -781,12 +787,15 @@ export function evaluateSuppliersForRequirement(
         : null;
 
     const parts: string[] = [];
-    if (candidate.effectiveLandedUnitPaise === minCost) {
-      parts.push(`Lowest effective landed cost (${formatINR(candidate.effectiveLandedUnitPaise)})`);
-    } else {
-      parts.push(
-        `+${formatINR(candidate.effectiveLandedUnitPaise - cheapest.effectiveLandedUnitPaise)}/unit above lowest offer`,
-      );
+    const premium = candidate.effectiveLandedTotalPaise - minCost;
+    if (sorted.length > 1) {
+      parts.push(premium === 0 ? "Lowest order total" : `${formatINR(premium)} above the lowest order total`);
+      if (premium > 0 && candidate.deliveryDays !== null && cheapest.deliveryDays !== null) {
+        const days = cheapest.deliveryDays - candidate.deliveryDays;
+        if (days !== 0) {
+          parts.push(`${Math.abs(days)} ${Math.abs(days) === 1 ? "day" : "days"} ${days > 0 ? "faster" : "slower"} than ${cheapest.supplierName}`);
+        }
+      }
     }
     if (savingsUnitPaise > 0) {
       parts.push(`reduced ${formatINR(savingsUnitPaise)}/unit in negotiation`);
@@ -838,4 +847,32 @@ export function evaluateSuppliersForRequirement(
       tradeOffSummary: `${parts.join(" · ")}. ${outcomeSuffix}`,
     };
   });
+}
+
+export function discountWarning(
+  initialUnit: Paise,
+  proposedUnit: Paise,
+  initialTotal: Paise,
+  proposedTotal: Paise,
+): string | null {
+  if (proposedUnit >= initialUnit || proposedTotal < initialTotal) return null;
+  const difference = proposedTotal - initialTotal;
+  const reduction = formatINR(initialUnit - proposedUnit);
+  return difference === 0
+    ? `The unit price fell by ${reduction}, but the landed total is unchanged. Check freight and other charges.`
+    : `The unit price fell by ${reduction}, but the order costs ${formatINR(difference)} more. Reduce total charges by ${formatINR(difference)} to break even with the original quote.`;
+}
+
+export function lastSupplierOffer<T extends { actor: string; kind: string }>(rounds: T[]) {
+  return rounds.findLast(round => round.actor === "supplier" && round.kind === "supplier_offer");
+}
+
+export function closestCounteroffer<T extends Pick<SimulatorScenario, "id" | "withinWalkAway"> & {
+  landed: { landedTotalPaise: number };
+}>(scenarios: T[], supplierTotal: Paise, targetTotal: Paise) {
+  if (supplierTotal <= targetTotal) return;
+  return scenarios.filter(s => s.withinWalkAway &&
+    ["target-price", "freight-waiver", "charges-waiver", "history"].includes(s.id) &&
+    s.landed.landedTotalPaise <= targetTotal)
+    .sort((a, b) => b.landed.landedTotalPaise - a.landed.landedTotalPaise)[0];
 }

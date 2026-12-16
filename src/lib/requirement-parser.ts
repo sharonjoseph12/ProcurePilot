@@ -36,6 +36,11 @@ const MONTHS: Record<string, number> = {
   jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12,
 };
 
+export function comparableUnit(raw: string): string {
+  const clean = raw.trim().toLowerCase().replace(/\.$/, "");
+  return UNITS.find(([pattern]) => pattern.test(clean))?.[1] ?? clean;
+}
+
 function normalizeUnit(raw: string | undefined): string {
   if (!raw) return "pcs";
   const clean = raw.trim().replace(/\.$/, "");

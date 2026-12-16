@@ -1,4 +1,5 @@
-import { randomUUID } from "node:crypto";
+import { agreementReview } from "@/lib/agreement-review";
+import { createHmac, randomUUID } from "node:crypto";
 import { NextRequest } from "next/server";
 import { todayIST } from "@/lib/format";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -47,8 +48,21 @@ const settings = await import("@/app/actions/settings");
 const webhook = await import("@/app/api/webhooks/inbound/route");
 const { getDb } = await import("@/lib/db");
 const schema = await import("@/lib/db/schema");
+const { supplierThreads } = await import("@/lib/conversations");
 const queries = await import("@/lib/queries");
 const { IDLE } = await import("@/lib/action-state");
+
+function reviewVersion(quote: typeof schema.quotes.$inferSelect) {
+  const db = getDb();
+  const requirement = queries.getRequirement(quote.orgId, quote.requirementId)!;
+  const supplier = queries.getSupplier(quote.orgId, quote.supplierId)!;
+  const negotiation = queries.getNegotiationsForRequirement(quote.orgId, requirement.id)
+    .find(row => row.quoteId === quote.id);
+  const org = queries.getOrganization(quote.orgId)!;
+  const actor = db.select().from(schema.users).get()!;
+  return agreementReview(requirement, quote, negotiation ?? null,
+    org.approvalThresholdPaise, actor.role, supplier.name).version;
+}
 
 function form(values: Record<string, string>): FormData {
   const data = new FormData();
@@ -78,11 +92,13 @@ beforeEach(async () => {
   const db = getDb();
   for (const table of [
     schema.auditLog,
+    schema.priceHistory,
     schema.systemEvents,
     schema.rateLimits,
     schema.invitations,
     schema.notifications,
     schema.outboundMessages,
+    schema.negotiationRounds,
     schema.inboundMessages,
     schema.documentUploads,
     schema.reconciliations,
@@ -90,7 +106,6 @@ beforeEach(async () => {
     schema.inspections,
     schema.deliveries,
     schema.purchaseOrders,
-    schema.negotiationRounds,
     schema.negotiations,
     schema.outreachFollowUps,
     schema.outreach,
@@ -109,6 +124,33 @@ beforeEach(async () => {
 });
 
 describe("registration and sign-in", () => {
+  it("isolates demo owners and blocks production demo registration", async () => {
+    try {
+      vi.stubEnv("NODE_ENV", "development");
+      expect((await run(auth.demoLogin, OWNER)).redirect).toBe("/app");
+      jar.clear();
+      expect((await run(auth.demoLogin, OWNER)).redirect).toBe("/app");
+      const owners = getDb().select().from(schema.users).all();
+      expect(new Set(owners.map((owner) => owner.orgId)).size).toBe(2);
+      expect(owners.every((owner) => owner.email.endsWith("@example.invalid"))).toBe(true);
+      expect(getDb().select().from(schema.auditLog).all()).toHaveLength(4);
+      for (const owner of owners) {
+        expect(queries.getDashboard(owner.orgId)).toMatchObject({
+          suppliers: 5, quotesRecorded: 7, awaitingReply: 1, expectedDeliveries: 1,
+          delayedOrders: 1, openDiscrepancies: 1, pendingApprovals: 1,
+        });
+        const orders = queries.getPurchaseOrders(owner.orgId);
+        expect(orders).toHaveLength(3);
+        expect(orders.find((order) => order.status === "completed")?.reconciliationStatus).toBe("matched");
+      }
+      vi.stubEnv("NODE_ENV", "production");
+      expect((await run(auth.demoLogin, {})).result).toMatchObject({ ok: false });
+      expect(getDb().select().from(schema.users).all()).toHaveLength(2);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("creates the organization, owner, audit row, and session", async () => {
     const outcome = await run(auth.register, OWNER);
     expect(outcome.redirect).toBe("/app");
@@ -483,6 +525,7 @@ describe("negotiation and approval policy flow", () => {
     });
     expect(manualBypass.result).toMatchObject({ ok: false });
 
+    const originalVersion = reviewVersion(quote);
     // Start negotiation
     const startOutcome = await run(negotiations.startNegotiation, {
       quoteId: quote.id,
@@ -495,6 +538,7 @@ describe("negotiation and approval policy flow", () => {
 
     // Record buyer counteroffer exceeding walk-away is blocked
     const badOffer = await run(negotiations.recordNegotiationRound, {
+      expectedRound: "0",
       negotiationId: neg.id,
       actor: "buyer",
       kind: "counteroffer",
@@ -513,7 +557,8 @@ describe("negotiation and approval policy flow", () => {
     expect(badOffer.result).toMatchObject({ ok: false });
 
     // Record valid buyer counteroffer + supplier revised offer
-    const buyerRound = await run(negotiations.recordNegotiationRound, {
+    const counter = {
+      expectedRound: "0",
       negotiationId: neg.id,
       actor: "buyer",
       kind: "counteroffer",
@@ -528,10 +573,36 @@ describe("negotiation and approval policy flow", () => {
       qualityTerms: "",
       message: "Counteroffer at ₹262 with free freight",
       rationale: "Target landed cost",
+    };
+    const buyerRound = await run(negotiations.recordNegotiationRound, counter);
+    expect(queries.getNegotiations(neg.orgId)[0]).toMatchObject({
+      supplierRound: null, revisedTotal: null, initialLandedTotalPaise: quote.landedTotalPaise,
     });
+    const stale = await run(negotiations.recordNegotiationRound, counter);
+    expect(stale.result).toMatchObject({ ok: false, error: expect.stringContaining("newer round") });
     expect(buyerRound.redirect).toBe(`/app/negotiations/${neg.id}`);
 
-    const supplierRound = await run(negotiations.recordNegotiationRound, {
+    expect(queries.getNegotiationsForRequirement(neg.orgId, neg.requirementId)[0]?.latestKind).toBe("counteroffer");
+    for (const input of [{ negotiationId: neg.id, quoteId: "" }, { quoteId: quote.id, negotiationId: "" }]) {
+      const premature = await run(negotiations.submitAgreement, {
+        ...input, overrideReason: "", outcomeNote: "",
+      });
+      expect(premature.result).toMatchObject({ ok: false, error: expect.stringContaining("revised offer") });
+    }
+
+    const earlierRound = reviewVersion(quote);
+    const message = {
+      id: "linked-reply", orgId: neg.orgId, supplierId: neg.supplierId, requirementId: neg.requirementId,
+      channel: "email" as const, senderAddress: "supplier@example.invalid",
+      body: "₹268 per piece, freight waived, delivery in 10 days, 30 days credit",
+      externalMessageId: "revision-one", receivedAt: new Date().toISOString(),
+    };
+    db.insert(schema.inboundMessages).values([message, {
+      ...message, id: "unmatched", supplierId: null, externalMessageId: "revision-two",
+    }]).run();
+    const revision = {
+      inboundId: message.id, reviewedReply: "yes",
+      expectedRound: "1",
       negotiationId: neg.id,
       actor: "supplier",
       kind: "supplier_offer",
@@ -546,18 +617,56 @@ describe("negotiation and approval policy flow", () => {
       qualityTerms: "",
       message: "Accepted ₹268 with freight waived and 30 days credit",
       rationale: "Supplier counter",
+    };
+    expect(queries.getPendingReply(neg.orgId, message.id, neg.supplierId, neg.requirementId)?.body).toBe(message.body);
+    expect(queries.getPendingReply("outside", message.id, neg.supplierId, neg.requirementId)).toBeNull();
+    expect(queries.getPendingReply(neg.orgId, message.id, neg.supplierId, "different")).toBeNull();
+    for (const change of [{ reviewedReply: "" }, { inboundId: "unmatched" }, { kind: "note" },
+      { expectedRound: "0" }, { inboundId: "missing" }]) {
+      const attempt = await run(negotiations.recordNegotiationRound, { ...revision, ...change });
+      expect(attempt.result).toMatchObject({ ok: false });
+    }
+    expect(queries.getInboxData(neg.orgId, "owner", message.id).inboundMessages[0]?.status).toBe("pending_review");
+    const supplierRound = await run(negotiations.recordNegotiationRound, revision);
+    expect(supplierRound.redirect).toBe(`/app/negotiations/${neg.id}#round-2`);
+    expect(queries.getNegotiationDetail(neg.orgId, neg.id)?.rounds.at(-1)?.inboundId).toBe(message.id);
+    expect(queries.getInboxData(neg.orgId, "owner", message.id).inboundMessages[0]).toMatchObject({
+      status: "confirmed", body: message.body, linkedRound: 2, linkedNegotiationId: neg.id,
     });
-    expect(supplierRound.redirect).toBe(`/app/negotiations/${neg.id}`);
+    expect(queries.getNegotiations(neg.orgId)[0]?.pendingReply).toBeNull();
+    expect(db.select().from(schema.auditLog).all().filter(row => row.action === "inbound.confirm_revision")).toHaveLength(1);
+    expect((await run(integrations.confirmInboundAsQuote, {
+      inboundId: message.id, requirementId: neg.requirementId, supplierId: neg.supplierId,
+      unitPrice: "268", gstRate: "5", deliveryDays: "10", paymentTerms: "30 days credit",
+    })).result).toMatchObject({ ok: false, error: expect.stringContaining("already reviewed") });
+    expect((await run(integrations.dismissInboundMessage, { id: message.id })).result).toMatchObject({ ok: false });
+    expect((await run(negotiations.recordNegotiationRound, { ...revision, expectedRound: "2" })).result)
+      .toMatchObject({ ok: false });
+    expect(db.select().from(schema.quotes).all()).toHaveLength(1);
 
     const updatedNeg = db.select().from(schema.negotiations).get()!;
     expect(updatedNeg.roundCount).toBe(2);
+    expect(queries.getNegotiations(neg.orgId)[0]).toMatchObject({ supplierRound: 2, revisedTotal: 56_280_000 });
     // 268 * 2000 * 1.05 = 562,800 INR = 56,280,000 paise -> 28,140 paise/unit
     expect(updatedNeg.currentLandedTotalPaise).toBe(56_280_000);
     expect(updatedNeg.currentLandedUnitPaise).toBe(28_140);
 
+    const auditBefore = db.select().from(schema.auditLog).all().length;
+    for (const version of ["", earlierRound, originalVersion]) {
+      const stale = await run(negotiations.submitAgreement, {
+        negotiationId: version === originalVersion ? "" : neg.id,
+        quoteId: version === originalVersion ? quote.id : "",
+        reviewVersion: version, outcomeNote: "", overrideReason: "",
+      });
+      expect(stale.result).toMatchObject({ ok: false, error: expect.stringContaining("Refresh") });
+    }
+    expect(db.select().from(schema.auditLog).all()).toHaveLength(auditBefore);
+    expect(db.select().from(schema.negotiations).get()?.status).toBe("active");
+
     // Switch logged-in user role to buyer and submit agreement > ₹5,00,000 threshold
     db.update(schema.users).set({ role: "buyer" }).run();
     const buyerSubmit = await run(negotiations.submitAgreement, {
+      reviewVersion: reviewVersion(quote),
       negotiationId: neg.id,
       overrideReason: "",
       outcomeNote: "Ready for approval",
@@ -568,16 +677,18 @@ describe("negotiation and approval policy flow", () => {
 
     // Buyer cannot finalize a pending_approval above threshold
     const buyerSelfApprove = await run(negotiations.submitAgreement, {
+      reviewVersion: reviewVersion(quote),
       negotiationId: neg.id,
       overrideReason: "",
       outcomeNote: "",
     });
-    expect(buyerSelfApprove.redirect).toBe(`/app/negotiations/${neg.id}`);
+    expect(buyerSelfApprove.result).toMatchObject({ ok: false, error: expect.stringContaining("owner") });
     expect(db.select().from(schema.negotiations).get()?.status).toBe("pending_approval");
 
     // Owner approves agreement -> transitions both negotiation and requirement cleanly
     db.update(schema.users).set({ role: "owner" }).run();
     const ownerApprove = await run(negotiations.submitAgreement, {
+      reviewVersion: reviewVersion(quote),
       negotiationId: neg.id,
       overrideReason: "",
       outcomeNote: "Approved within budget",
@@ -644,8 +755,29 @@ describe("negotiation and approval policy flow", () => {
     });
     const quote = db.select().from(schema.quotes).get()!;
 
+    const beforeChange = reviewVersion(quote);
+    const original = queries.getRequirement(quote.orgId, quote.requirementId)!;
+    const edit = {
+      id: original.id, title: original.title, rawText: original.rawText, productName: original.productName,
+      specs: original.specs, quantity: String(original.quantity), unit: original.unit, targetUnitPrice: "",
+      maxUnitPrice: "160", deliveryBy: original.deliveryBy ?? "",
+      deliveryLocation: original.deliveryLocation, qualityNotes: original.qualityNotes,
+    };
+    for (const change of [{ quantity: "9999" }, { unit: "pcs" }, { productName: "Other product" }]) {
+      const denied = await run(requirements.updateRequirement, { ...edit, ...change });
+      expect(denied.result).toMatchObject({ ok: false, error: expect.stringContaining("Quotes already") });
+    }
+    const changed = await run(requirements.updateRequirement, { ...edit, deliveryLocation: "New warehouse" });
+    expect(changed.redirect).toBe("/app/requirements/" + original.id);
+    const stale = await run(negotiations.submitAgreement, {
+      quoteId: quote.id, reviewVersion: beforeChange, overrideReason: "Urgent", outcomeNote: "",
+    });
+    expect(stale.result).toMatchObject({ ok: false, error: expect.stringContaining("Refresh") });
+    expect(db.select().from(schema.negotiations).all()).toHaveLength(0);
+
     // Direct approval above walk-away without reason fails for owner
     const noReason = await run(negotiations.submitAgreement, {
+      reviewVersion: reviewVersion(quote),
       quoteId: quote.id,
       overrideReason: "",
       outcomeNote: "",
@@ -654,6 +786,7 @@ describe("negotiation and approval policy flow", () => {
 
     // Owner with explicit override reason succeeds
     const withReason = await run(negotiations.submitAgreement, {
+      reviewVersion: reviewVersion(quote),
       quoteId: quote.id,
       overrideReason: "Urgent dispatch required",
       outcomeNote: "Approved with override",
@@ -755,6 +888,7 @@ describe("purchase lifecycle, four-way reconciliation, and verified memory", () 
 
     // Owner approves directly -> creates agreed negotiation
     await run(negotiations.submitAgreement, {
+      reviewVersion: reviewVersion(quote),
       quoteId: quote.id,
       overrideReason: "",
       outcomeNote: "Agreed at ₹280 + 5% GST",
@@ -818,6 +952,13 @@ describe("purchase lifecycle, four-way reconciliation, and verified memory", () 
     db.update(schema.purchaseOrders).set({ promisedDeliveryDate: todayIST() }).run();
     expect(queries.getDashboard(owner.orgId).expectedDeliveries).toBe(1);
     expect(queries.getDashboard("other workspace").expectedDeliveries).toBe(0);
+    expect(queries.getDeliveryQueue(owner.orgId).byOrder.get(po.id)).toMatchObject({
+      status: "expected", outstanding: 2000,
+    });
+    db.update(schema.purchaseOrders).set({ promisedDeliveryDate: "2000-01-01" }).run();
+    expect(queries.getDeliveryQueue(owner.orgId).byOrder.get(po.id)).toMatchObject({
+      status: "delayed", reported: false,
+    });
     db.update(schema.purchaseOrders).set({ promisedDeliveryDate: po.promisedDeliveryDate }).run();
 
 
@@ -863,7 +1004,13 @@ describe("purchase lifecycle, four-way reconciliation, and verified memory", () 
     expect(db.select().from(schema.purchaseOrders).get()?.status).toBe("partially_delivered");
     // The supplier's revision does not overwrite the original promise used for on-time metrics
     expect(db.select().from(schema.purchaseOrders).get()?.promisedDeliveryDate).toBe("2026-12-15");
-    expect(queries.getDashboard(owner.orgId).delayedOrders).toBe(1);
+    db.update(schema.purchaseOrders).set({ promisedDeliveryDate: todayIST() }).run();
+    expect(queries.getDashboard(owner.orgId)).toMatchObject({ delayedOrders: 1, expectedDeliveries: 0 });
+    expect(queries.getDeliveryQueue(owner.orgId).byOrder.get(po.id)).toEqual({
+      status: "delayed", outstanding: 50, reported: true,
+    });
+    expect(queries.getDeliveryQueue("other workspace").byOrder.size).toBe(0);
+    db.update(schema.purchaseOrders).set({ promisedDeliveryDate: po.promisedDeliveryDate }).run();
     expect(queries.getDashboard(owner.orgId).supplierPerformance).toEqual([{
       id: supplier.id, name: supplier.name, measured: 1, onTime: 0,
       firstDelivery: "2026-12-17", lastDelivery: "2026-12-17",
@@ -933,6 +1080,11 @@ describe("purchase lifecycle, four-way reconciliation, and verified memory", () 
       ]),
     );
 
+    const outcomes = queries.getBuyerOutcomes(owner.orgId);
+    expect(outcomes.checks).toMatchObject([{ id: po.id, amount: 2_557_800, basis: 56_242_200 }]);
+    expect(outcomes.verified).toEqual([]);
+    expect(queries.getBuyerOutcomes("other workspace").checks).toEqual([]);
+
     // Completing PO while discrepancy is open is blocked
     const completeBlocked = await run(orders.advancePurchaseOrderStatus, {
       poId: po.id,
@@ -940,8 +1092,16 @@ describe("purchase lifecycle, four-way reconciliation, and verified memory", () 
     });
     expect(completeBlocked.result).toMatchObject({ ok: false });
 
+    const staleReview = await run(orders.resolveReconciliation, {
+      poId: po.id, resolutionNote: "Reviewed previous bill", reviewedAt: rec.updatedAt,
+      reviewedInvoiceTotal: String(rec.invoicedTotalPaise - 1),
+    });
+    expect(staleReview.result).toMatchObject({ ok: false, error: expect.stringContaining("Refresh") });
+    expect(queries.getBuyerOutcomes(owner.orgId).checks).toHaveLength(1);
+
     // Resolve discrepancy and complete PO -> closes requirement & updates supplier memory
     await run(orders.resolveReconciliation, {
+      reviewedAt: rec.updatedAt, reviewedInvoiceTotal: String(rec.invoicedTotalPaise),
       poId: po.id,
       resolutionNote: "Credit note received for 50 missing and 37 defective units",
     });
@@ -949,6 +1109,9 @@ describe("purchase lifecycle, four-way reconciliation, and verified memory", () 
     expect(db.select().from(schema.purchaseOrders).get()?.status).toBe("completed");
     expect(db.select().from(schema.requirements).get()?.status).toBe("closed");
 
+    expect(queries.getBuyerOutcomes(owner.orgId)).toMatchObject({
+      completed: 1, checks: [], verified: [], net: 0,
+    });
     const verified = queries.getSupplierVerifiedMetrics(owner.orgId, supplier.id);
     expect(verified.measuredDeliveries).toBe(1);
     expect(verified.onTimeDeliveryRate).toBe(0);
@@ -961,6 +1124,7 @@ describe("purchase lifecycle, four-way reconciliation, and verified memory", () 
     const observations = queries.getBenchmarkObservations(owner.orgId, req.productKey);
     expect(observations).toHaveLength(1);
     expect(observations[0]?.unitPaise).toBe(29_400);
+    expect(queries.getBenchmarkEvidence(owner.orgId, req.productKey)[0]?.href).toMatch(/^\/app\/orders\//);
   });
 });
 
@@ -1023,7 +1187,7 @@ describe("phase 4 extraction, webhooks, channels, and notifications", () => {
       // Extraction alone does not save any quote row
       expect(db.select().from(schema.quotes).all()).toHaveLength(0);
 
-      await run(quotes.createQuote, {
+      const confirmation = {
         requirementId: req.id,
         supplierId: supplier.id,
         documentId: extracted.documentId,
@@ -1038,7 +1202,13 @@ describe("phase 4 extraction, webhooks, channels, and notifications", () => {
         moq: "",
         validity: "",
         specsNote: "",
-      });
+      };
+      expect((await run(quotes.createQuote, { ...confirmation, documentId: randomUUID() })).result)
+        .toMatchObject({ ok: false });
+      expect(db.select().from(schema.quotes).all()).toHaveLength(0);
+      await run(quotes.createQuote, confirmation);
+      expect((await run(quotes.createQuote, confirmation)).result).toMatchObject({ ok: false });
+      expect(db.select().from(schema.quotes).all()).toHaveLength(1);
     }
 
     const savedQuote = db.select().from(schema.quotes).get()!;
@@ -1049,6 +1219,7 @@ describe("phase 4 extraction, webhooks, channels, and notifications", () => {
 
     // Agree & issue PO then test PDF invoice extraction -> recordInvoice confirmation
     await run(negotiations.submitAgreement, {
+      reviewVersion: reviewVersion(savedQuote),
       quoteId: savedQuote.id,
       overrideReason: "",
       outcomeNote: "Agreed from PDF quote",
@@ -1210,6 +1381,8 @@ describe("phase 4 extraction, webhooks, channels, and notifications", () => {
     const inboundRow = db.select().from(schema.inboundMessages).get()!;
     expect(inboundRow.supplierId).toBe(supplier.id);
     expect(inboundRow.status).toBe("pending_review");
+    expect(inboundRow.requirementId).toBe(reqRow.id);
+    expect(supplierThreads(owner.orgId, reqRow.id)[0]?.entries.some(e => e.label.includes("Suggested match"))).toBe(true);
 
     // Confirm inbound message into an official quote
     await run(integrations.confirmInboundAsQuote, {
@@ -1237,6 +1410,21 @@ describe("phase 4 extraction, webhooks, channels, and notifications", () => {
     // Notification read clears badge
     await integrations.markAllNotificationsRead();
     expect(queries.getUnreadNotificationCount(owner.orgId, "owner")).toBe(0);
+
+    // A second open request from the same supplier makes a reply ambiguous.
+    db.insert(schema.requirements).values({ ...reqRow, id: "another-request" }).run();
+    db.insert(schema.outreach).values({
+      ...outreachRow, id: "another-thread", requirementId: "another-request",
+      status: "sent", sentAt: new Date().toISOString(),
+    }).run();
+    const ambiguous = await webhook.POST(new NextRequest("http://localhost:3000/api/webhooks/inbound", {
+      method: "POST", headers: { "content-type": "application/json", "x-webhook-token": token },
+      body: payloadBody.replace("email-msg-99", "email-msg-100"),
+    }));
+    expect(ambiguous.status).toBe(200);
+    const second = db.select().from(schema.inboundMessages).all().find(m => m.externalMessageId === "email-msg-100");
+    expect(second?.requirementId).toBeNull();
+    expect(db.select().from(schema.outreach).all().find(m => m.id === "another-thread")?.status).toBe("sent");
 
     // A second workspace cannot claim the same WhatsApp phone number ID
     await run(auth.register, {
@@ -1309,4 +1497,153 @@ it("records eligible outreach follow-ups once and retains the original thread", 
   const audit = db.select().from(schema.auditLog).all().filter((row) => row.action === "outreach.follow_up_recorded");
   expect(audit).toHaveLength(2);
   expect(audit.every((row) => row.userId === buyer.id && row.orgId === buyer.orgId)).toBe(true);
+});
+
+describe("signed supplier channels", () => {
+  const endpoint = "https://procurepilot.test/api/webhooks/inbound";
+  const post = (body: string, headers: Record<string, string>) =>
+    webhook.POST(new NextRequest(endpoint, { method: "POST", headers, body }));
+
+  it("checks WaCRM account and freshness, resolves contact, deduplicates and sends to the selected provider", async () => {
+    await run(auth.register, OWNER);
+    const { orgId } = getDb().select().from(schema.users).get()!;
+    const { getChannelStatus, sendChannelDispatch } = await import("@/lib/channels");
+    const contact = randomUUID();
+    const account = randomUUID();
+    const secret = randomUUID();
+    const api = vi.fn(async (url: string) => {
+      if (url === "https://crm.example/api/v1/contacts/" + contact) {
+        return Response.json({ data: { id: contact, phone: "+919876543210" } });
+      }
+      if (url === "https://crm.example/api/v1/messages") {
+        return Response.json({ data: { whatsapp_message_id: "wamid.out" } }, { status: 201 });
+      }
+      throw new Error("Unexpected request");
+    });
+    try {
+      vi.stubGlobal("fetch", api);
+      vi.stubEnv("WACRM_BASE_URL", "https://crm.example");
+      vi.stubEnv("WACRM_API_KEY", "key");
+      vi.stubEnv("WACRM_WEBHOOK_SECRET", secret);
+      vi.stubEnv("WACRM_ACCOUNT_ID", account);
+      vi.stubEnv("WACRM_ORG_ID", orgId);
+      expect(getChannelStatus("another").whatsapp.provider).toBe("Meta");
+      const body = JSON.stringify({
+        event: "message.received", account_id: account,
+        data: { contact_id: contact, whatsapp_message_id: "wamid.in", content_type: "text", text: "Rs 120 per unit" },
+      });
+      const signed = (t: number) => ({
+        "x-wacrm-signature": `t=${t},v1=${createHmac("sha256", secret).update(t + "." + body).digest("hex")}`,
+      });
+      const now = Math.floor(Date.now() / 1000);
+      expect((await post(body, signed(now - 600))).status).toBe(401);
+      expect((await post(body + " ", signed(now))).status).toBe(401);
+      vi.stubEnv("WACRM_ACCOUNT_ID", "wrong");
+      expect((await post(body, signed(now))).status).toBe(401);
+      expect(api).not.toHaveBeenCalled();
+      vi.stubEnv("WACRM_ACCOUNT_ID", account);
+      expect(await (await post(body, signed(now))).json()).toMatchObject({ processed: 1 });
+      expect(await (await post(body, signed(now))).json()).toMatchObject({ duplicates: 1 });
+      expect(getDb().select().from(schema.inboundMessages).all()).toMatchObject([
+        { orgId, senderAddress: "+919876543210", channel: "whatsapp", status: "pending_review" },
+      ]);
+      expect(await sendChannelDispatch({ orgId, channel: "whatsapp", recipient: "9876543210", body: "Quote?" }))
+        .toEqual({ ok: true, providerMessageId: "wamid.out" });
+      expect(api).toHaveBeenLastCalledWith("https://crm.example/api/v1/messages", expect.objectContaining({
+        body: JSON.stringify({ to: "+919876543210", type: "text", text: "Quote?" }),
+      }));
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("accepts only signed Resend mail for the workspace alias and routes supplier replies back to it", async () => {
+    await run(auth.register, OWNER);
+    const { orgId } = getDb().select().from(schema.users).get()!;
+    const address = "quotes@buyer.test";
+    await run(integrations.rotateWebhookConfig, { whatsappPhoneId: "", inboundEmail: address });
+    const secret = randomUUID();
+    const id = randomUUID();
+    const timestamp = Math.floor(Date.now() / 1000).toString();
+    const send = (to: string, key: string = secret) => {
+      const body = JSON.stringify({ type: "email.received", data: { email_id: id, to: [to] } });
+      const signature = createHmac("sha256", key).update(`evt.${timestamp}.${body}`).digest("base64");
+      return post(body, { "svix-id": "evt", "svix-timestamp": timestamp, "svix-signature": "v1," + signature });
+    };
+    const api = vi.fn(async (url: string) => {
+      if (url === "https://api.resend.com/emails") return Response.json({ id: "out" });
+      if (url !== "https://api.resend.com/emails/receiving/" + id) throw new Error("Unexpected request");
+      return Response.json({ id, from: "Sales <sales@vendor.test>", text: "₹115 per piece", subject: "Offer" });
+    });
+    try {
+      vi.stubGlobal("fetch", api);
+      vi.stubEnv("RESEND_API_KEY", "key");
+      vi.stubEnv("EMAIL_FROM", "buyer@buyer.test");
+      vi.stubEnv("RESEND_INBOUND_ORG_ID", orgId);
+      vi.stubEnv("RESEND_WEBHOOK_SECRET", "whsec_" + Buffer.from(secret).toString("base64"));
+      expect((await send(address, "bad")).status).toBe(401);
+      expect((await send("another@buyer.test")).status).toBe(204);
+      expect(api).not.toHaveBeenCalled();
+      expect(await (await send(address)).json()).toMatchObject({ processed: 1 });
+      expect(await (await send(address)).json()).toMatchObject({ duplicates: 1 });
+      expect(getDb().select().from(schema.inboundMessages).all()).toMatchObject([
+        { orgId, channel: "email", body: "₹115 per piece", status: "pending_review" },
+      ]);
+      const { sendChannelDispatch } = await import("@/lib/channels");
+      await sendChannelDispatch({ orgId, supplierMessage: true, channel: "email", recipient: "supplier@vendor.test", body: "Quote?" });
+      expect(api).toHaveBeenLastCalledWith("https://api.resend.com/emails", expect.objectContaining({
+        body: expect.stringContaining('"reply_to":"quotes@buyer.test"'),
+      }));
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+  });
+});
+
+it("imports reviewed prices once per workspace and keeps units separate", async () => {
+  const { importHistory } = await import("@/app/actions/history");
+  await run(auth.register, OWNER);
+  const owner = getDb().select().from(schema.users).get()!;
+  const row = { product: "Cotton", unit: "KG", supplier: "Textiles", price: "234.57", date: "2025-06-05" };
+  expect(await importHistory([row, row])).toEqual({ added: 1 });
+  expect(await importHistory([row])).toEqual({ added: 0 });
+  expect(await importHistory([{ ...row, price: "-20" }])).toHaveProperty("error");
+  expect(queries.getBenchmarkObservations(owner.orgId, "cotton", "kg")).toEqual([{date: row.date, unitPaise: 23457}]);
+  expect(queries.getBenchmarkObservations(owner.orgId, "cotton", "m")).toEqual([]);
+  expect(queries.getBenchmarkObservations("another", "cotton", "kg")).toEqual([]);
+  expect(getDb().select().from(schema.auditLog).all().filter(a => a.action === "price_history.import")).toHaveLength(1);
+});
+
+it("creates private batch drafts atomically and never dispatches them", async () => {
+  await run(auth.register, OWNER);
+  const db = getDb();
+  const user = db.select().from(schema.users).get()!;
+  const now = new Date().toISOString();
+  const orgId = user.orgId;
+  db.insert(schema.requirements).values({
+    id: "batch", orgId, createdBy: user.id, title: "Boxes", productName: "Boxes", productKey: "box",
+    quantity: 12, createdAt: now, updatedAt: now,
+  }).run();
+  for (const id of ["North Mill", "South Mill"]) {
+    db.insert(schema.suppliers).values({ id, orgId, name: id, createdAt: now, updatedAt: now }).run();
+  }
+  const batch = form({ requirementId: "batch", channel: "whatsapp", supplierId: "North Mill" });
+  batch.append("supplierId", "unknown");
+  expect(await outreach.draftOutreach(IDLE, batch)).toMatchObject({ ok: false });
+  expect(db.select().from(schema.outreach).all()).toHaveLength(0);
+  batch.set("supplierId", "North Mill");
+  batch.append("supplierId", "South Mill");
+  await expect(outreach.draftOutreach(IDLE, batch)).rejects.toThrow("REDIRECT:/app/inbox?view=conversations");
+  expect(db.select().from(schema.outboundMessages).all()).toHaveLength(0);
+  const threads = supplierThreads(orgId, "batch");
+  expect(threads).toHaveLength(2);
+  for (const thread of threads) {
+    expect(thread.entries[0]?.text).toContain(thread.name);
+    expect(thread.entries[0]?.text).not.toContain(thread.name === "North Mill" ? "South Mill" : "North Mill");
+  }
+  expect(supplierThreads("other-org", "batch")).toEqual([]);
+  expect(await outreach.draftOutreach(IDLE, batch)).toMatchObject({ ok: false });
+  expect(db.select().from(schema.auditLog).all().filter(r => r.action === "outreach.create")).toHaveLength(2);
 });

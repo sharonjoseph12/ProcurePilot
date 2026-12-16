@@ -6,7 +6,7 @@ import { redirect } from "next/navigation";
 import { and, count, eq, like } from "drizzle-orm";
 import { actionError, type ActionState } from "@/lib/action-state";
 import { writeAudit } from "@/lib/audit";
-import { getDb, type Db } from "@/lib/db";
+import { getDb } from "@/lib/db";
 import {
   deliveries,
   documentUploads,
@@ -17,15 +17,14 @@ import {
   purchaseOrders,
   reconciliations,
   requirements,
-  type PurchaseOrder,
 } from "@/lib/db/schema";
 import { formatINR, todayIST } from "@/lib/format";
 import { recordNotification } from "@/lib/notifications";
 import {
   computeInvoiceTotal,
   formatPoNumber,
-  reconcilePurchaseOrder,
 } from "@/lib/purchase";
+import { syncReconciliation } from "@/lib/sync-reconciliation";
 import { requireUser } from "@/lib/session";
 import {
   createPurchaseOrderSchema,
@@ -52,104 +51,6 @@ function revalidateOrderPaths(
   revalidatePath(`/app/suppliers/${supplierId}`);
   revalidatePath(`/app/negotiations/${negotiationId}`);
   revalidatePath("/app/inbox");
-}
-
-type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
-
-function syncReconciliation(tx: Tx, orgId: string, po: PurchaseOrder) {
-  const deliveryRows = tx
-    .select()
-    .from(deliveries)
-    .where(and(eq(deliveries.orgId, orgId), eq(deliveries.poId, po.id)))
-    .all();
-  const inspectionRows = tx
-    .select()
-    .from(inspections)
-    .where(and(eq(inspections.orgId, orgId), eq(inspections.poId, po.id)))
-    .all();
-  const invoiceRows = tx
-    .select()
-    .from(invoices)
-    .where(and(eq(invoices.orgId, orgId), eq(invoices.poId, po.id)))
-    .all();
-
-  const summary = reconcilePurchaseOrder({
-    poQuantity: po.quantity,
-    poTotalPaise: po.totalPaise,
-    poStatus: po.status,
-    promisedDeliveryDate: po.promisedDeliveryDate,
-    deliveries: deliveryRows,
-    inspections: inspectionRows,
-    invoices: invoiceRows,
-    alreadyResolved: false,
-  });
-
-  const now = new Date().toISOString();
-  const existing = tx
-    .select({ id: reconciliations.id })
-    .from(reconciliations)
-    .where(and(eq(reconciliations.orgId, orgId), eq(reconciliations.poId, po.id)))
-    .get();
-
-  if (existing) {
-    tx.update(reconciliations)
-      .set({
-        status: summary.status,
-        orderedQuantity: summary.orderedQuantity,
-        receivedQuantity: summary.receivedQuantity,
-        acceptedQuantity: summary.acceptedQuantity,
-        defectiveQuantity: summary.defectiveQuantity,
-        invoicedQuantity: summary.invoicedQuantity,
-        poTotalPaise: summary.poTotalPaise,
-        invoicedTotalPaise: summary.invoicedTotalPaise,
-        overbilledPaise: summary.overbilledPaise,
-        flagsJson: JSON.stringify(summary.flags),
-        resolvedBy: null,
-        resolvedAt: null,
-        resolutionNote: "",
-        updatedAt: now,
-      })
-      .where(eq(reconciliations.id, existing.id))
-      .run();
-  } else {
-    tx.insert(reconciliations)
-      .values({
-        id: randomUUID(),
-        orgId,
-        poId: po.id,
-        status: summary.status,
-        orderedQuantity: summary.orderedQuantity,
-        receivedQuantity: summary.receivedQuantity,
-        acceptedQuantity: summary.acceptedQuantity,
-        defectiveQuantity: summary.defectiveQuantity,
-        invoicedQuantity: summary.invoicedQuantity,
-        poTotalPaise: summary.poTotalPaise,
-        invoicedTotalPaise: summary.invoicedTotalPaise,
-        overbilledPaise: summary.overbilledPaise,
-        flagsJson: JSON.stringify(summary.flags),
-        updatedAt: now,
-      })
-      .run();
-  }
-
-  if (summary.status === "discrepancy_open") {
-    recordNotification(tx, {
-      orgId,
-      recipientRole: "all",
-      kind: "discrepancy",
-      title: `Discrepancy opened on ${po.poNumber}`,
-      body:
-        summary.flags[0]?.message ??
-        "Four-way reconciliation flagged a quantity or billing variance.",
-      linkUrl: `/app/orders/${po.id}`,
-      entityType: "purchase_order",
-      entityId: po.id,
-      dedupeKey: `discrepancy:po:${po.id}`,
-      refreshOnConflict: true,
-    });
-  }
-
-  return summary;
 }
 
 export async function createPurchaseOrder(
@@ -898,19 +799,10 @@ export async function resolveReconciliation(
     .get();
   if (!po) return actionError("Purchase order not found.");
 
-  const rec = db
-    .select()
-    .from(reconciliations)
-    .where(and(eq(reconciliations.orgId, user.orgId), eq(reconciliations.poId, po.id)))
-    .get();
-  if (!rec) return actionError("Reconciliation record not found.");
-  if (rec.status !== "discrepancy_open") {
-    return actionError("No open discrepancy to resolve.");
-  }
-
+  if (po.status === "cancelled") return actionError("This order was cancelled.");
   const now = new Date().toISOString();
-  db.transaction((tx) => {
-    tx.update(reconciliations)
+  const resolved = db.transaction((tx) => {
+    const rec = tx.update(reconciliations)
       .set({
         status: "resolved",
         resolutionNote: parsed.data.resolutionNote,
@@ -918,8 +810,16 @@ export async function resolveReconciliation(
         resolvedAt: now,
         updatedAt: now,
       })
-      .where(eq(reconciliations.id, rec.id))
-      .run();
+      .where(and(
+        eq(reconciliations.orgId, user.orgId),
+        eq(reconciliations.poId, po.id),
+        eq(reconciliations.status, "discrepancy_open"),
+        eq(reconciliations.updatedAt, parsed.data.reviewedAt),
+        eq(reconciliations.invoicedTotalPaise, Number(parsed.data.reviewedInvoiceTotal)),
+      ))
+      .returning({ id: reconciliations.id, invoicedTotalPaise: reconciliations.invoicedTotalPaise })
+      .get();
+    if (!rec) return false;
 
     writeAudit(tx, {
       orgId: user.orgId,
@@ -927,9 +827,11 @@ export async function resolveReconciliation(
       action: "reconciliation.resolve",
       entityType: "reconciliation",
       entityId: rec.id,
-      detail: { poId: po.id, note: parsed.data.resolutionNote },
+      detail: { poId: po.id, note: parsed.data.resolutionNote, invoicedTotalPaise: rec.invoicedTotalPaise },
     });
+    return true;
   });
+  if (!resolved) return actionError("The order evidence changed. Refresh and review the latest discrepancy.");
 
   revalidateOrderPaths(po.id, po.requirementId, po.supplierId, po.negotiationId);
   redirect(`/app/orders/${po.id}`);

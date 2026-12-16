@@ -2,6 +2,7 @@
 
 import * as Sheet from "@radix-ui/react-dialog";
 import Link from "next/link";
+import { FluidNav } from "./fluid-nav";
 import { useEffect, useState, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 
@@ -100,7 +101,7 @@ export function NavLinks({
   const pathname = usePathname();
 
   return (
-    <nav className="nav" aria-label="Workspace">
+    <FluidNav className={inSheet ? "nav" : "nav dock-links"} label={inSheet ? "All workspace pages" : "Workspace"}>
       {LINKS.map((link) => {
         const active =
           link.href === "/app"
@@ -111,12 +112,13 @@ export function NavLinks({
             key={link.href}
             className="nav-link"
             href={link.href}
+            title={link.label}
             aria-current={active ? "page" : undefined}
           >
             <Icon name={link.icon} />
-            <span>{link.label}</span>
+            <span className="nav-label">{link.label}</span>
             {link.href === "/app/inbox" && unreadInboxCount > 0 ? (
-              <span className="badge badge-solid" style={{ marginLeft: "auto" }}>
+              <span className="badge badge-solid" aria-label={`${unreadInboxCount} unread`}>
                 {unreadInboxCount}
               </span>
             ) : null}
@@ -124,7 +126,7 @@ export function NavLinks({
         );
         return inSheet ? <Sheet.Close key={link.href} asChild>{item}</Sheet.Close> : item;
       })}
-    </nav>
+    </FluidNav>
   );
 }
 

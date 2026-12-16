@@ -1,5 +1,7 @@
 import type { NextConfig } from "next";
 
+const devEval = process.env.NODE_ENV === "development" ? " 'unsafe-eval'" : "";
+
 const nextConfig: NextConfig = {
   serverExternalPackages: ["better-sqlite3"],
   experimental: {
@@ -8,6 +10,7 @@ const nextConfig: NextConfig = {
     },
   },
   poweredByHeader: false,
+  devIndicators: false,
   async headers() {
     return [
       {
@@ -21,7 +24,7 @@ const nextConfig: NextConfig = {
           {
             key: "Content-Security-Policy",
             value:
-              "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'",
+              `default-src 'self'; script-src 'self' 'unsafe-inline'${devEval}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'`,
           },
           {
             key: "Permissions-Policy",

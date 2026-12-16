@@ -303,6 +303,9 @@ describe("phase 5 hardening, team rbac, rate limiting, and scale", () => {
       const sqliteKeys = Object.keys(schema.schema).length;
       expect(pgKeys).toBe(sqliteKeys);
       expect(PG_TABLE_ORDER).toHaveLength(sqliteKeys);
+      expect(PG_TABLE_ORDER.indexOf("inbound_messages")).toBeLessThan(PG_TABLE_ORDER.indexOf("negotiation_rounds"));
+      expect(pgSchema.negotiationRounds.inboundId.name).toBe("inbound_id");
+      expect(pgSchema.inboundMessages.requirementId.name).toBe("requirement_id");
 
       const { sql, tableCounts } = exportSqliteToPgSql(sqlite);
       expect(tableCounts.suppliers).toBe(100);

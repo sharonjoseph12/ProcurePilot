@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { login } from "@/app/actions/auth";
+import { demoLogin, login } from "@/app/actions/auth";
 import { ActionForm } from "@/components/action-form";
 import { Field } from "@/components/ui";
 import { getSessionUser } from "@/lib/session";
@@ -13,13 +13,20 @@ export default async function LoginPage() {
 
   return (
     <>
-      <div className="stack-sm">
-        <p className="eyebrow">Welcome back</p>
-        <h1 style={{ fontSize: "2rem" }}>Sign in</h1>
-        <p className="meta">Your requirements and supplier history are waiting.</p>
-      </div>
+      <h1 className="page-title">Sign in</h1>
+      <aside className="login-art" aria-label="ProcurePilot overview">
+        <div className="login-copy">
+          <h2>From first quote<br />to final receipt.</h2>
+          <p>Compare offers, negotiate terms and track every delivery in one workspace.</p>
+        </div>
+        <div className="contours" aria-hidden="true">
+          {Array.from({ length: 32 }, (_, i) => (
+            <i key={i} style={{ transform: `rotate(${i * 2.6}deg) translateY(${i * 0.65}%)` }} />
+          ))}
+        </div>
+      </aside>
 
-      <div className="card">
+      <div className="card login-panel">
         <ActionForm action={login} submitLabel="Sign in">
           <Field label="Email" htmlFor="email">
             <input
@@ -42,6 +49,12 @@ export default async function LoginPage() {
             />
           </Field>
         </ActionForm>
+
+        {process.env.NODE_ENV === "development" ? (
+          <ActionForm className="demo-entry" action={demoLogin} submitLabel="Try demo login" submitClassName="btn btn-ghost">
+            <p className="meta">Explore sample quotes, negotiations and orders. Each demo is private and starts fresh.</p>
+          </ActionForm>
+        ) : null}
       </div>
 
       <p className="meta">
