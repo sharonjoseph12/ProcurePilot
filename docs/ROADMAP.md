@@ -126,3 +126,7 @@ Exit with authenticated consent, private message selection and audited one-time 
 ## 024 · AI Mail Agent
 
 Exit when buyers can inspect selected mail and compare matched supplier quotes privately with terms and next steps.
+
+## 025 · Offer follow-up
+
+Exit with comparable advance estimates, risk-specific supplier drafts and no automatic sending.

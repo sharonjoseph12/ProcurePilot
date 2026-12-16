@@ -28,6 +28,16 @@ function taxBasis(text: string) {
   return null;
 }
 
+// Estimate only an explicit, unambiguous deposit on a reconciled quote.
+export function advanceEstimate(payment: string | undefined, total: number) {
+  if (!payment || !Number.isSafeInteger(total) || total <= 0) return null;
+  const match = payment.match(/^(\d{1,3})(?:\.(\d{1,2}))?\s*%\s*(?:advance|upfront|deposit)(?:\s*,\s*balance\s+[^%]+)?$/i);
+  if (!match) return null;
+  const bp = Number(match[1]) * 100 + Number((match[2] ?? "").padEnd(2, "0"));
+  if (bp > 10000) return null;
+  return Number((BigInt(total) * BigInt(bp) + 5000n) / 10000n);
+}
+
 export function analyzeMail(body: string) {
   const text = body.replace(/\r/g, "").trim();
   const heads = [...text.matchAll(heading)];
@@ -45,7 +55,7 @@ export function analyzeMail(body: string) {
     const freight = /^(?:freight|shipping|transport)\s*(?:is\s*)?(?:included|free|waived)\b/i.test(freightLine)
       ? 0 : amount(freightLine);
     const stated = amount(clauses.find(s => /^(?:sub\s*total|grand total|total|quoted on)\b/i.test(s)) ?? "");
-    const payment = main.match(/payment\s*[:–-]\s*([^\n.;]+)/i)?.[1]?.trim();
+    const payment = main.match(/payment(?: terms)?\s*[:–-]\s*(.+?)(?=\.(?:\s|$)|;|\n|$)/i)?.[1]?.trim();
     const validity = main.match(/valid (?:through|until|till)\s+([^\n.;]+)/i)?.[1]?.trim();
     const delivery = clauses.filter(s => /dispatch|transit|shipment|lead time|\bdelivery in\b|business days|calendar days/i.test(s)
       && !/^payment/i.test(s)).join(". ");
@@ -77,19 +87,43 @@ export function analyzeMail(body: string) {
     if (!delivery || /transit time not specified|dispatch/i.test(delivery)) risks.push("Confirm the arrival date, including transit.");
     if (!payment) risks.push("Request payment terms.");
     if (alternative) risks.push("Keep alternative specifications separate until approved.");
-    const advance = Number(payment?.match(/(\d+)%\s*advance/i)?.[1] ?? 0);
+    const advance = comparable && computed !== null ? advanceEstimate(payment, computed) : null;
+    const highAdvance = advance !== null && computed !== null && advance >= Math.ceil(computed / 2);
     const priority = freight === null ? "freight" : !comparable ? "price" :
-      advance >= 50 ? "credit" : !delivery ? "delivery" : "price";
-    const action = !comparable ? risks[0]! : advance >= 50
+      highAdvance ? "credit" : !delivery ? "delivery" : "price";
+    const action = !comparable ? risks[0]! : highAdvance
       ? "Negotiate a lower advance and a balance due after receipt."
       : "Request a lower delivered price while retaining the quoted payment terms.";
     return { name: head[1]!.trim(), ref: head[2]?.trim(), source, items, payment, delivery, validity,
-      alternative: alternative?.trim(), risks, freight, stated, computed, basis, comparable, action, priority };
+      alternative: alternative?.trim(), risks, advance, freight, stated, computed, basis, comparable, action, priority };
   });
   const eligible = offers.filter(offer => offer.comparable);
   const ranked = new Set(eligible.map(o => o.basis)).size === 1
     ? eligible.sort((a,b) => a.computed! - b.computed!) : [];
   const gap = ranked.length > 1 ? ranked[1]!.computed! - ranked[0]!.computed! : null;
-  return { offers, ranked, due, request, gap, difference: gap === null ? null : formatINR(gap),
+  const first = ranked[0], second = ranked[1];
+  const advanceGap = first?.advance != null && second?.advance != null ? first.advance - second.advance : null;
+  return { offers, ranked, due, request, gap, advanceGap, difference: gap === null ? null : formatINR(gap),
     single: heads.length ? null : parseQuote(text, 1) };
+}
+
+export function offerFollowUp(offer: ReturnType<typeof analyzeMail>["offers"][number], due?: string) {
+  const reference = offer.ref && /^[a-z0-9_./-]{1,48}$/i.test(offer.ref) ? " " + offer.ref : "";
+  const lines = ["Hello, thank you for your quotation" + reference + "."];
+  if (!offer.comparable) {
+    lines.push("Could you send a revised quote covering the full request?");
+    for (const risk of offer.risks) {
+      if (risk.startsWith("Request a price for ")) lines.push(risk.replace("Request a price for ", "Please quote ").replace(" at the required quantity.", "."));
+      if (risk.startsWith("Confirm availability")) lines.push("Please " + risk.replace("Confirm", "confirm"));
+    }
+    if (offer.freight === null) lines.push("Please confirm freight separately and the delivered total.");
+    lines.push("Please include a line-by-line breakdown, GST and payment terms.");
+  } else if (offer.priority === "credit") {
+    lines.push("Could you reduce the advance and allow the balance to be paid after receipt? Please confirm the revised payment schedule and your best delivered price.");
+  } else {
+    lines.push("Could you improve the delivered price while keeping the same quantities and payment terms?");
+  }
+  if (offer.alternative) lines.push("Please quote the original specification separately from any alternative.");
+  lines.push(due ? "Can you confirm arrival by " + due + "?" : "Please confirm the expected arrival date.");
+  return lines.join("\n\n");
 }

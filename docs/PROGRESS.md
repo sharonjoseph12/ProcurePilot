@@ -2,6 +2,10 @@
 
 Last updated: 2026-12-17
 
+## Spec 025 · Offer follow-up
+
+Added explicit advance estimates and private follow-up templates. Added chart controls and editable per-offer drafts with optional local AI suggestions. Verification pending.
+
 ## Spec 024 · AI Mail Agent
 
 Added structured offer extraction and quantity, tax, charge and subtotal checks. Added Inbox AI Mail Agent, Gmail preview, local paste review, source comparison, risk notes and optional on-device questions. Typecheck, 151 tests in 23 files, lint, build and all seven local AI checks passed. Verified the selected PP-001 body in static phone and desktop renders. Four blocks, two matching offers, ₹200 difference before GST. The live authenticated Gmail selection still requires the buyer’s browser session.

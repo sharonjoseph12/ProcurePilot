@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { analyzeMail, likelySupplierMail } from "@/lib/mail-agent";
+import { advanceEstimate, analyzeMail, likelySupplierMail, offerFollowUp } from "@/lib/mail-agent";
 
 const order = `Prices exclude GST. Delivery by 24 Dec 2026:
 - 500 corrugated boxes, 400 mm
@@ -44,4 +44,28 @@ it("distinguishes subject hints from actual extraction", () => {
   expect(likelySupplierMail("RFQ · 4 supplier quotes")).toBe(true);
   expect(likelySupplierMail("Meeting tomorrow")).toBe(false);
   expect(analyzeMail("₹50 per unit, delivery in 3 days").single?.deliveryDays).toBe(3);
+});
+
+it("compares advances on the reconciled total with integer half-up rounding", () => {
+  const result = analyzeMail(order);
+  expect(result.ranked.map(offer => offer.advance)).toEqual([1772500,1069500]);
+  expect(result.advanceGap).toBe(703000);
+  expect(advanceEstimate("12.5% deposit", 100)).toBe(13);
+  expect(advanceEstimate("0% advance", 100)).toBe(0);
+  for (const terms of ["Net 15", "15% or 20% advance", "110% advance", "50% deposit on goods only", ""]) {
+    expect(advanceEstimate(terms, 999)).toBeNull();
+  }
+  expect(analyzeMail(order.replace("30% advance", "Net 15")).advanceGap).toBeNull();
+});
+
+it("keeps draft requests specific to one supplier and excludes competing prices", () => {
+  const { offers, due } = analyzeMail(order);
+  const drafts = offers.map(offer => offerFollowUp(offer, due));
+  expect(drafts[1]).toContain("500 corrugated boxes");
+  expect(drafts[1]).toContain("freight separately");
+  expect(drafts[2]).toContain("stretch film rolls");
+  expect(drafts[3]).toContain("reduce the advance");
+  expect(drafts[3]).toContain("original specification");
+  expect(drafts[3]).toContain("24 Dec 2026");
+  expect(drafts.join("")).not.toMatch(/₹|Complete|Bulk|First|Partial/);
 });
