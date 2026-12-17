@@ -30,8 +30,18 @@ export function SupplierForm({
             className="input"
             id="email"
             name="email"
-            type="email" required
+            type="email"
             defaultValue={supplier?.email ?? ""}
+          />
+        </Field>
+        <Field label="WhatsApp number" htmlFor="phone" hint="With country code, e.g. +91 98450 12345">
+          <input
+            className="input"
+            id="phone"
+            name="phone"
+            type="tel"
+            inputMode="tel"
+            defaultValue={supplier?.phone ? "+" + supplier.phone.replace(/^\+/, "") : ""}
           />
         </Field>
       </div>

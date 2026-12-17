@@ -1,5 +1,7 @@
 import { parseRupeesToPaise } from "./money";
 
+export type Channel = "email" | "whatsapp";
+export type DeliveryStatus = "sent" | "delivered" | "read" | "failed";
 export type MessageKind = "request" | "counter" | "clarify" | "payment";
 
 export type Purchase = {
@@ -7,7 +9,13 @@ export type Purchase = {
   mrp: number; limit: number; price?: number; counter?: number; rounds: number;
   phase: "sending" | "quote" | "decision" | "denied" | "approved" | "method" | "pay" | "placed" | "failed";
   thread?: string; lastSent?: string; replyTo?: string;
-  messages: { id: string; from: "supplier" | "agent"; text: string; kind?: MessageKind }[];
+  messages: { id: string; from: "supplier" | "agent"; text: string; kind?: MessageKind; status?: DeliveryStatus }[];
+  /** How the agent talks to this supplier. Older requests are email. */
+  channel?: Channel;
+  /** Supplier WhatsApp number, digits with country code (WhatsApp requests only). */
+  phone?: string;
+  /** Why the last send was rejected, when the provider said so definitively. */
+  error?: string; retryPayment?: boolean;
   payment?: { label: string; url: string };
   /** Clarification emails sent for unreadable replies; these are not counters. */
   asks?: number; ask?: boolean;

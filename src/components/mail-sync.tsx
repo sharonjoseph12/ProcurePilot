@@ -1,23 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { mailboxVersion, syncPurchases } from "@/app/actions/buying";
-
-// Shared "the agent is reading Gmail" flag, so each Inbox card can show it.
-let syncing = false;
-const listeners = new Set<() => void>();
-function setSyncing(value: boolean) {
-  syncing = value;
-  listeners.forEach(listener => listener());
-}
-export function useSyncing() {
-  return useSyncExternalStore(
-    listener => { listeners.add(listener); return () => { listeners.delete(listener); }; },
-    () => syncing,
-    () => false,
-  );
-}
+import { setEmailSyncing } from "./live-store";
 
 const WATCH_MS = 4000;
 
@@ -36,14 +22,14 @@ export function MailSync() {
     let timer: ReturnType<typeof setTimeout>;
 
     async function sync() {
-      setSyncing(true);
+      setEmailSyncing(true);
       try {
         const message = await syncPurchases();
         if (!stopped) { setError(message); router.refresh(); }
       } catch {
         if (!stopped) setError("Unable to check Gmail. Refresh to try again.");
       } finally {
-        setSyncing(false);
+        setEmailSyncing(false);
       }
     }
 

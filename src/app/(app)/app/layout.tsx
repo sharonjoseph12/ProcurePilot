@@ -3,6 +3,7 @@ import { logout } from "@/app/actions/auth";
 import { MobileWorkspaceNav, NavLinks } from "@/components/nav";
 import { Logo } from "@/components/ui";
 import { MailSync } from "@/components/mail-sync";
+import { LiveEvents } from "@/components/live-events";
 import { purchases } from "@/lib/buying-store";
 import { requireUser } from "@/lib/session";
 
@@ -14,7 +15,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const user = await requireUser();
   const rows = purchases(user.orgId);
   const unreadInboxCount = rows.filter(r => ["decision", "pay"].includes(r.data.phase)).length;
-  const sync = user.role !== "viewer" && rows.some(r => r.creator === user.id && ["approved", "quote", "method"].includes(r.data.phase));
+  // Gmail is checked by the browser; WhatsApp replies are pushed by webhook.
+  const sync = user.role !== "viewer" && rows.some(r => r.data.channel !== "whatsapp" && r.creator === user.id
+    && ["approved", "quote", "method"].includes(r.data.phase));
 
   const account = (
     <div className="sidebar-foot">
@@ -50,6 +53,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         unreadInboxCount={unreadInboxCount}
       />
       <main id="main" className="app-main" tabIndex={-1}>
+        <LiveEvents />
         {sync && <MailSync />}
         {children}
       </main>

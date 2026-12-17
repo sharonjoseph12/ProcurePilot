@@ -11,6 +11,7 @@ import { requireUser } from "@/lib/session";
 import { parseForm, supplierSchema } from "@/lib/validation";
 import { actionError, type ActionState } from "@/lib/action-state";
 import { writeAudit } from "@/lib/audit";
+import { waNumber } from "@/lib/whatsapp";
 
 function normalizeCategories(value: string): string {
   return [...new Set(value.split(",").map((part) => part.trim()).filter(Boolean))]
@@ -105,11 +106,16 @@ export async function updateSupplier(
     });
   }
 
+  const phone = data.phone ? waNumber(data.phone) : "";
+  if (data.phone && !phone) return actionError("Enter a WhatsApp number with country code, e.g. +91 98450 12345.", { phone: "Invalid number" });
+  if (!data.email && !phone) return actionError("Add an email, a WhatsApp number, or both.");
+
   getDb().transaction((tx) => {
     tx.update(suppliers)
       .set({
         name: data.name,
         email: data.email,
+        phone,
         updatedAt: new Date().toISOString(),
       })
       .where(and(eq(suppliers.orgId, user.orgId), eq(suppliers.id, id)))

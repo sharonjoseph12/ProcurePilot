@@ -1,4 +1,5 @@
 import { gmailSession } from "@/lib/gmail";
+import { webhookStats, whatsappConfig } from "@/lib/whatsapp";
 import { disconnectGmail } from "@/app/actions/gmail";
 import { PrivacyPanel } from "@/components/privacy-panel";
 import type { Metadata } from "next";
@@ -334,8 +335,35 @@ export default async function SettingsPage({
               <div><a className="btn" href="/api/auth/gmail/start">Connect Gmail</a></div>
             </div> : <p className="meta">Configure the Google OAuth client and redirect URI on this server to connect Gmail.</p>}
           </Card>}
+          {user.role !== "viewer" && <WhatsAppCard />}
         </div>
       ) : null}
     </div>
   );
+}
+
+function WhatsAppCard() {
+  const config = whatsappConfig();
+  const ago = (t: number) => t ? formatDateTime(new Date(t).toISOString()) : "Not yet";
+  const steps: [boolean, string][] = [
+    [!!config, "Meta keys in .env.local: WHATSAPP_ACCESS_TOKEN, WHATSAPP_PHONE_NUMBER_ID, WHATSAPP_APP_SECRET, WHATSAPP_VERIFY_TOKEN"],
+    [webhookStats.verifiedAt > 0, "Webhook verified by Meta (callback URL: your cloudflared URL + /api/webhooks/whatsapp, field: messages)"],
+    [webhookStats.lastEventAt > 0, "A message received from WhatsApp since the server started"],
+  ];
+  return <Card title="WhatsApp" description="The agent negotiates over WhatsApp in real time: Meta pushes each supplier reply to this app the moment it's sent.">
+    <div className="stack-sm">
+      <ul className="stack-sm" style={{ listStyle: "none", padding: 0, margin: 0 }}>
+        {steps.map(([done, label]) => <li key={label} className="row" style={{ alignItems: "flex-start", flexWrap: "nowrap" }}>
+          <span aria-hidden>{done ? "✓" : "○"}</span><span className={done ? undefined : "meta"}>{label}</span></li>)}
+      </ul>
+      <p className="meta">Webhook verified: {ago(webhookStats.verifiedAt)} · Last WhatsApp event: {ago(webhookStats.lastEventAt)}</p>
+      <details className="disclosure"><summary>Before a demo</summary>
+        <ol className="stack-sm">
+          <li>Run <code>cloudflared tunnel --url http://localhost:3000</code> and paste the new URL + <code>/api/webhooks/whatsapp</code> into Meta → WhatsApp → Configuration.</li>
+          <li>Regenerate the temporary access token if it is older than 24 hours.</li>
+          <li>From the supplier phone, send “hi” to your test number so the 24-hour window is open.</li>
+        </ol>
+      </details>
+    </div>
+  </Card>;
 }

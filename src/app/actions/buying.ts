@@ -5,46 +5,36 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
 import { actionError, type ActionState } from "@/lib/action-state";
-import { requireUser, type SessionUser } from "@/lib/session";
+import { requireUser } from "@/lib/session";
 import { getOrganization, getSuppliers } from "@/lib/queries";
 import { gmailRead, gmailSession } from "@/lib/gmail";
 import { warmModel } from "@/lib/ollama";
-import { decide, maxAsks, receive, unitPrice, type Purchase } from "@/lib/buying";
-import { dispatch, interpret, latestReply, messageKind, outgoing, wasMethod } from "@/lib/buying-mail";
+import { decide, maxAsks, unitPrice, type Channel, type Purchase } from "@/lib/buying";
+import { latestReply } from "@/lib/buying-mail";
 import { purchases, savePurchase, type Thread } from "@/lib/buying-store";
+import { agentReply, agentRetry, agentSend, gmailTransport, whatsappTransport } from "@/lib/agent";
+import { waNumber, whatsappConfig } from "@/lib/whatsapp";
+import { publish } from "@/lib/live";
 import { getDb } from "@/lib/db";
 import { suppliers } from "@/lib/db/schema";
 import { writeAudit } from "@/lib/audit";
 
-async function send(user: SessionUser, token: string, row: Thread, payment = false) {
-  const p = row.data;
-  // A clarification keeps the conversation in whichever stage it was in.
-  if (p.ask) payment = false;
-  // Fixed wording: generating one sentence with a second local model swapped
-  // models in memory and added ~3s before every counteroffer.
-  const text = outgoing(p, payment, null);
-  const stage = payment || (p.ask && wasMethod(p)) ? "method" : "quote";
-  let sent;
-  try {
-    sent = await dispatch(token, row.id, p, text);
-  } catch {
-    // A timeout can follow successful dispatch. Never retry automatically.
-    return savePurchase(user, row, { ...p, phase: "failed" }, "send_unconfirmed");
-  }
-  return savePurchase(user, row, { ...p, ...sent, ask: false, phase: stage,
-    messages: [...p.messages, { id: sent.lastSent, text, from: "agent", kind: messageKind(p, payment) }] }, p.ask ? "clarify" : "sent");
-}
+const isWhatsApp = (row: Thread) => row.data.channel === "whatsapp";
 
 export async function addContact(_: ActionState, form: FormData): Promise<ActionState> {
   const user = await requireUser();
   const name = String(form.get("name") ?? "").trim();
   const email = String(form.get("email") ?? "").trim().toLowerCase();
-  if (user.role === "viewer" || name.length < 2 || name.length > 100 || !z.string().email().safeParse(email).success)
-    return actionError("Enter a supplier name and valid email.");
+  const rawPhone = String(form.get("phone") ?? "").trim();
+  const phone = rawPhone ? waNumber(rawPhone) : "";
+  if (user.role === "viewer" || name.length < 2 || name.length > 100) return actionError("Enter a supplier name.");
+  if (email && !z.string().email().safeParse(email).success) return actionError("Enter a valid email.");
+  if (rawPhone && !phone) return actionError("Enter a WhatsApp number with country code, e.g. +91 98450 12345.");
+  if (!email && !phone) return actionError("Add an email, a WhatsApp number, or both.");
   const id = randomUUID();
   const now = new Date().toISOString();
   const added = getDb().transaction(tx => {
-    if (!tx.insert(suppliers).values({ id, orgId: user.orgId, name, email, createdAt: now, updatedAt: now })
+    if (!tx.insert(suppliers).values({ id, orgId: user.orgId, name, email, phone, createdAt: now, updatedAt: now })
       .onConflictDoNothing().run().changes) return false;
     writeAudit(tx, { orgId: user.orgId, userId: user.id, entityType: "supplier", entityId: id, action: "supplier.create" });
     return true;
@@ -54,25 +44,40 @@ export async function addContact(_: ActionState, form: FormData): Promise<Action
 }
 
 export async function requestPrice(_: ActionState, form: FormData): Promise<ActionState> {
-  const session = await gmailSession();
-  if (!session?.connected) return actionError("Connect Gmail to send the request.");
-  const { user, connected } = session;
+  const user = await requireUser();
+  if (user.role === "viewer") return actionError("Buyer access required.");
+  const channel: Channel = form.get("channel") === "whatsapp" ? "whatsapp" : "email";
   const contact = getSuppliers(user.orgId).find(s => s.id === form.get("supplier"));
   const material = String(form.get("material") ?? "").trim();
   const mrp = unitPrice(String(form.get("mrp")));
   const limit = unitPrice(String(form.get("limit")));
   const quantity = Number(form.get("quantity"));
   const id = String(form.get("id"));
-  if (!contact || !z.string().email().safeParse(contact.email).success || contact.email.toLowerCase() === connected.email.toLowerCase())
-    return actionError("Choose a supplier with a valid email different from your mailbox.");
+  if (!contact) return actionError("Choose a supplier.");
   if (!z.string().uuid().safeParse(id).success || !material || material.length > 120 || /[\r\n]/.test(material)
     || !mrp || !limit || !Number.isSafeInteger(quantity) || quantity < 1 || quantity > 500000)
     return actionError("Enter a material, 1–500,000 pieces and positive prices with up to two decimal places.");
-  const data: Purchase = { supplier: contact.name, email: contact.email, material, quantity, mrp, limit,
-    rounds: 0, messages: [], phase: "sending" };
-  const row = savePurchase(user, { data, id, creator: user.id, orgId: user.orgId,
-    mailbox: connected.email, updatedAt: "", revision: 0 }, data, "requested");
-  if (row) await send(user, connected.token, row);
+  const base: Purchase = { supplier: contact.name, email: contact.email, material, quantity, mrp, limit,
+    rounds: 0, messages: [], phase: "sending", channel };
+
+  if (channel === "whatsapp") {
+    const phone = waNumber(contact.phone ?? "");
+    if (!whatsappConfig()) return actionError("WhatsApp isn't set up. Add the Meta keys to .env.local (see Settings).");
+    if (!phone) return actionError(`Add a WhatsApp number for ${contact.name} first.`);
+    const data = { ...base, phone };
+    const row = savePurchase(user, { data, id, creator: user.id, orgId: user.orgId,
+      mailbox: "whatsapp", updatedAt: "", revision: 0 }, data, "requested");
+    if (row) await agentSend(user, row, whatsappTransport);
+  } else {
+    const session = await gmailSession();
+    if (!session?.connected) return actionError("Connect Gmail to send the request by email.");
+    const { connected } = session;
+    if (!z.string().email().safeParse(contact.email).success || contact.email.toLowerCase() === connected.email.toLowerCase())
+      return actionError("Choose a supplier with a valid email different from your mailbox.");
+    const row = savePurchase(user, { data: base, id, creator: user.id, orgId: user.orgId,
+      mailbox: connected.email, updatedAt: "", revision: 0 }, base, "requested");
+    if (row) await agentSend(user, row, gmailTransport(connected.token));
+  }
   revalidatePath("/app", "layout");
   redirect("/app/inbox");
 }
@@ -83,6 +88,11 @@ export async function choosePurchase(_: ActionState, form: FormData): Promise<Ac
   const row = purchases(user.orgId).find(r => r.id === form.get("id"));
   if (!row || row.revision !== Number(form.get("revision"))) return actionError("This offer changed. Refresh the inbox.");
   const action = String(form.get("action"));
+  if (action === "retry") {
+    if (!isWhatsApp(row) || !(await agentRetry(user, row, whatsappTransport))) return actionError("This message can't be resent.");
+    revalidatePath("/app", "layout");
+    return { ok: true };
+  }
   const org = getOrganization(user.orgId);
   if (!org) return actionError("Workspace unavailable.");
   const next = decide(row.data, action, user.role === "owner", org.approvalThresholdPaise);
@@ -90,10 +100,16 @@ export async function choosePurchase(_: ActionState, form: FormData): Promise<Ac
   const saved = savePurchase(user, row, next, action);
   if (!saved) return actionError("Already updated. Refresh the inbox.");
   if (next.phase === "approved") {
-    const session = await gmailSession();
-    if (session?.connected && row.creator === user.id && session.connected.email === row.mailbox) {
+    // Ask the supplier how they want to be paid, on the request's own channel.
+    if (isWhatsApp(saved)) {
       const claimed = savePurchase(user, saved, { ...next, phase: "sending" }, "payment_request");
-      if (claimed) await send(user, session.connected.token, claimed, true);
+      if (claimed) await agentSend(user, claimed, whatsappTransport, true);
+    } else {
+      const session = await gmailSession();
+      if (session?.connected && row.creator === user.id && session.connected.email === row.mailbox) {
+        const claimed = savePurchase(user, saved, { ...next, phase: "sending" }, "payment_request");
+        if (claimed) await agentSend(user, claimed, gmailTransport(session.connected.token), true);
+      }
     }
   }
   revalidatePath("/app", "layout");
@@ -113,18 +129,20 @@ export async function mailboxVersion(): Promise<string | null> {
   } catch { return null; }
 }
 
+/** Email requests only: WhatsApp replies arrive by webhook in real time. */
 export async function syncPurchases() {
   const started = Date.now();
   const session = await gmailSession();
   if (!session?.connected) return "Reconnect Gmail to resume supplier replies.";
   const { user, connected } = session;
+  const transport = gmailTransport(connected.token);
   let changed = false;
   let failed = false;
   const timings: string[] = [];
-  const mine = purchases(user.orgId).filter(row => row.creator === user.id && row.mailbox === connected.email);
+  const mine = purchases(user.orgId).filter(row => !isWhatsApp(row) && row.creator === user.id && row.mailbox === connected.email);
   for (const row of mine.filter(r => r.data.phase === "approved")) {
     const claimed = savePurchase(user, row, { ...row.data, phase: "sending" }, "payment_request");
-    if (claimed) await send(user, connected.token, claimed, true);
+    if (claimed) await agentSend(user, claimed, transport, true);
     changed = true;
   }
   // Fetch every waiting Gmail thread at once instead of one after another.
@@ -136,28 +154,20 @@ export async function syncPurchases() {
     const p = row.data;
     const reply = replies[i];
     try {
-      let next: Purchase;
       const modelStart = Date.now();
+      let saved;
       if (reply) {
-        next = receive({ ...p, replyTo: reply.replyTo }, reply.id, reply.text, await interpret(reply.text, p));
+        publish({ orgId: user.orgId, id: row.id, state: "thinking" });
+        saved = await agentReply(user, row, reply, transport);
       } else {
         // A reply saved earlier but never acted on (e.g. read before the model
         // was available) is re-read instead of waiting forever.
         const last = p.messages.at(-1);
         if (last?.from !== "supplier" || (p.asks ?? 0) >= maxAsks) continue;
-        const before = { ...p, messages: p.messages.slice(0, -1) };
-        next = receive(before, last.id, last.text, await interpret(last.text, before));
-        if (next.phase === p.phase) continue;
+        saved = await agentReply(user, row, last, transport, { ...p, messages: p.messages.slice(0, -1) });
       }
-      timings.push(`model ${Date.now() - modelStart}ms`);
-      const saved = savePurchase(user, row, next, "reply");
-      if (!saved) continue;
-      changed = true;
-      if (next.phase === "sending") {
-        const sendStart = Date.now();
-        await send(user, connected.token, saved);
-        timings.push(`send ${Date.now() - sendStart}ms`);
-      }
+      timings.push(`agent ${Date.now() - modelStart}ms`);
+      if (saved) changed = true;
     } catch { failed = true; }
   }
   if (changed) revalidatePath("/app", "layout");

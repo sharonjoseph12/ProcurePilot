@@ -18,7 +18,8 @@
     "db:backup": "tsx src/lib/db/backup.ts",
     "db:restore": "tsx src/lib/db/restore.ts",
     "db:pg-export": "tsx src/lib/db/pg-export.ts",
-    "db:recovery": "node --import tsx src/lib/db/recovery.ts"
+    "db:recovery": "node --import tsx src/lib/db/recovery.ts",
+    "whatsapp": "node scripts/whatsapp-live.mjs"
   },
   "keywords": [],
   "author": "",
