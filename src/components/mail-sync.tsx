@@ -38,8 +38,8 @@ export function MailSync() {
     return () => { stopped = true; clearTimeout(timer); };
   }, [check]);
 
-  return <div className="row" role="status" style={{ alignItems: "center", gap: "0.75rem", flexWrap: "wrap" }}>
-    <button type="button" className="btn btn-ghost" onClick={check} disabled={checking}>
+  return <div className="mail-sync" role="status">
+    <button type="button" className="btn btn-ghost btn-sm" onClick={check} disabled={checking}>
       {checking ? "Checking Gmail…" : "Check replies now"}
     </button>
     <span className="meta">Auto-checks every 20 seconds{checkedAt && ` · Last checked ${checkedAt}`}</span>

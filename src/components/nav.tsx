@@ -7,6 +7,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 
 const LINKS = [
+  { href: "/app", label: "Overview", icon: "grid" },
   { href: "/app/inbox", label: "Inbox", icon: "inbox" },
   { href: "/app/requirements", label: "Requirements", icon: "list" },
   { href: "/app/orders", label: "Orders", icon: "box" },
@@ -22,6 +23,16 @@ function Icon({ name }: { name: (typeof LINKS)[number]["icon"] }) {
     "aria-hidden": true,
   } as const;
 
+  if (name === "grid") {
+    return (
+      <svg {...common}>
+        <rect x="4" y="4" width="6.5" height="6.5" rx="1.5" />
+        <rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5" />
+        <rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5" />
+        <rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5" />
+      </svg>
+    );
+  }
   if (name === "list") {
     return (
       <svg {...common}>
@@ -83,7 +94,7 @@ export function NavLinks({
   return (
     <FluidNav className={inSheet ? "nav" : "nav dock-links"} label={inSheet ? "All workspace pages" : "Workspace"}>
       {LINKS.map((link) => {
-        const active = pathname === link.href || pathname.startsWith(`${link.href}/`);
+        const active = pathname === link.href || (link.href !== "/app" && pathname.startsWith(`${link.href}/`));
         const item = (
           <Link
             key={link.href}
