@@ -1661,7 +1661,7 @@
   .needs-row small, .journey small { display: block; color: var(--muted); font-size: .8rem; margin-top: .15rem; }
   .needs-row strong { font-variant-numeric: tabular-nums; }
 
-  .journeys { border-radius: 1.8rem; padding: clamp(1rem,2vw,1.65rem); }
+  .journeys { border-radius: 1.8rem; padding: clamp(1rem,2vw,1.65rem); overflow-x: clip; }
   .journeys h2 { font-size: 1.4rem; }
   .journeys ul { list-style: none; margin: 1rem 0 0; padding: 0; }
   .journey { padding: 1rem 0 1.9rem; border-top: 1px solid var(--line); }
@@ -1691,6 +1691,21 @@
 }
 
 @layer components {
-  .mail-sync { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .9rem; margin-bottom: 1.25rem; font-size: .82rem; }
-  .mail-sync .form-error { margin: 0; padding: .35rem .75rem; border-radius: 100px; }
+  .mail-sync { width: fit-content; margin: 0 0 1.25rem; padding: .35rem .75rem; border-radius: 100px; font-size: .82rem; }
+}
+
+@layer components {
+  .agent-status { display: flex; gap: .75rem; align-items: flex-start; padding: .85rem 1rem; border-radius: 1.1rem; background: var(--wash); }
+  .agent-status strong { font-size: .92rem; }
+  .agent-dot { flex: none; width: .6rem; height: .6rem; margin-top: .42rem; border-radius: 50%; background: var(--ink); }
+  .agent-sent .agent-dot { background: color-mix(in srgb, var(--ink) 45%, var(--paper)); }
+  .agent-done .agent-dot { background: var(--ink); }
+  .agent-clarify { background: transparent; box-shadow: inset 0 0 0 1px var(--line-strong); }
+  .agent-clarify .agent-dot { background: transparent; box-shadow: inset 0 0 0 2px var(--ink); }
+  .agent-help { background: transparent; box-shadow: inset 0 0 0 1.5px var(--ink); }
+  .agent-preview { margin: .35rem 0 0; padding-left: .7rem; border-left: 2px solid var(--line-strong); font-size: .84rem; white-space: pre-wrap; color: var(--muted); }
+  @media (prefers-reduced-motion: no-preference) {
+    .agent-thinking .agent-dot { animation: agent-pulse 1.1s ease-in-out infinite; }
+  }
+  @keyframes agent-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .35; transform: scale(.7); } }
 }

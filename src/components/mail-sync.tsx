@@ -1,48 +1,79 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
-import { syncPurchases } from "@/app/actions/buying";
+import { mailboxVersion, syncPurchases } from "@/app/actions/buying";
 
+// Shared "the agent is reading Gmail" flag, so each Inbox card can show it.
+let syncing = false;
+const listeners = new Set<() => void>();
+function setSyncing(value: boolean) {
+  syncing = value;
+  listeners.forEach(listener => listener());
+}
+export function useSyncing() {
+  return useSyncExternalStore(
+    listener => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    () => syncing,
+    () => false,
+  );
+}
+
+const WATCH_MS = 4000;
+
+// Syncs once on load, then watches Gmail's mailbox version (one tiny API call
+// every few seconds while the tab is visible) and syncs only when it changes.
 export function MailSync() {
   const router = useRouter();
   const [error, setError] = useState("");
-  const [checking, setChecking] = useState(false);
-  const [checkedAt, setCheckedAt] = useState("");
-  const busy = useRef(false);
-
-  const check = useCallback(async () => {
-    if (busy.current) return;
-    busy.current = true;
-    setChecking(true);
-    try {
-      setError(await syncPurchases());
-      setCheckedAt(new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }));
-      router.refresh();
-    } catch {
-      setError("Unable to check Gmail. Retrying automatically.");
-    } finally {
-      busy.current = false;
-      setChecking(false);
-    }
-  }, [router]);
+  const started = useRef(false);
 
   useEffect(() => {
+    if (started.current) return;
+    started.current = true;
     let stopped = false;
+    let version: string | null = null;
     let timer: ReturnType<typeof setTimeout>;
-    const loop = async () => {
-      await check();
-      if (!stopped) timer = setTimeout(loop, 20000);
-    };
-    timer = setTimeout(loop, 1000);
-    return () => { stopped = true; clearTimeout(timer); };
-  }, [check]);
 
-  return <div className="mail-sync" role="status">
-    <button type="button" className="btn btn-ghost btn-sm" onClick={check} disabled={checking}>
-      {checking ? "Checking Gmail…" : "Check replies now"}
-    </button>
-    <span className="meta">Auto-checks every 20 seconds{checkedAt && ` · Last checked ${checkedAt}`}</span>
-    {error && <p className="form-error">{error} <a className="link" href="/api/auth/gmail/start">Reconnect Gmail</a></p>}
-  </div>;
+    async function sync() {
+      setSyncing(true);
+      try {
+        const message = await syncPurchases();
+        if (!stopped) { setError(message); router.refresh(); }
+      } catch {
+        if (!stopped) setError("Unable to check Gmail. Refresh to try again.");
+      } finally {
+        setSyncing(false);
+      }
+    }
+
+    let busy = false;
+    async function watch() {
+      if (stopped || busy) return;
+      busy = true;
+      clearTimeout(timer);
+      if (document.visibilityState === "visible") {
+        try {
+          const next = await mailboxVersion();
+          if (next && next !== version) { version = next; await sync(); }
+        } catch { /* Next tick retries. */ }
+      }
+      busy = false;
+      if (!stopped) timer = setTimeout(watch, WATCH_MS);
+    }
+
+    // Read the version before the first sync so nothing arriving during it is missed.
+    void (async () => {
+      busy = true;
+      version = await mailboxVersion().catch(() => null);
+      await sync();
+      busy = false;
+      void watch();
+    })();
+    const onVisible = () => { if (document.visibilityState === "visible") void watch(); };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => { stopped = true; clearTimeout(timer); document.removeEventListener("visibilitychange", onVisible); };
+  }, [router]);
+
+  return error ? <p role="status" className="form-error mail-sync">{error} <a className="link" href="/api/auth/gmail/start">Reconnect Gmail</a></p> : null;
 }

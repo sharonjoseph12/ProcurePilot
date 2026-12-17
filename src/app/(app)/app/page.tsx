@@ -33,10 +33,12 @@ function Journey({ p, offers, status }: {
   p: { material: string; supplier: string; mrp: number; limit: number; quantity: number };
   offers: number[]; status: Stage;
 }) {
-  const lo = Math.min(...offers, p.limit);
-  const hi = Math.max(...offers, p.mrp);
+  // The scale covers every marker: offers, your maximum and the MRP (either
+  // of which may be the highest), so nothing is drawn outside the track.
+  const lo = Math.min(...offers, p.limit, p.mrp);
+  const hi = Math.max(...offers, p.limit, p.mrp);
   const span = Math.max(1, hi - lo);
-  const x = (v: number) => 9 + 82 * (v - lo) / span;
+  const x = (v: number) => Math.min(91, Math.max(9, 9 + 82 * (v - lo) / span));
   const first = offers[0]!;
   const last = offers.at(-1)!;
   const drop = first > last ? Math.round(1000 * (first - last) / first) / 10 : 0;

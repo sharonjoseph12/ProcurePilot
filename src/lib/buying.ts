@@ -1,13 +1,19 @@
 import { parseRupeesToPaise } from "./money";
 
+export type MessageKind = "request" | "counter" | "clarify" | "payment";
+
 export type Purchase = {
   supplier: string; email: string; material: string; quantity: number;
   mrp: number; limit: number; price?: number; counter?: number; rounds: number;
   phase: "sending" | "quote" | "decision" | "denied" | "approved" | "method" | "pay" | "placed" | "failed";
   thread?: string; lastSent?: string; replyTo?: string;
-  messages: { id: string; from: "supplier" | "agent"; text: string }[];
+  messages: { id: string; from: "supplier" | "agent"; text: string; kind?: MessageKind }[];
   payment?: { label: string; url: string };
+  /** Clarification emails sent for unreadable replies; these are not counters. */
+  asks?: number; ask?: boolean;
 };
+
+export const maxAsks = 2;
 
 export function amount(paise: number) {
   return Math.floor(paise / 100) + "." + String(paise % 100).padStart(2, "0");
@@ -21,7 +27,7 @@ export function unitPrice(value: string) {
 export function priceReply(text: string, counter?: number) {
   if (counter && /^(?:yes|agreed|accepted|confirmed)[.!]?$/i.test(text.trim())) return counter;
   const line = text.trim().replace(/^(?:we can (?:offer|do)|i can (?:offer|do)|we quote|our best price is)\s+/i, "");
-  const match = /^(?:final\s+)?(?:(?:my |our )?(?:price|offer|rate)(?: per (?:piece|unit))?\s*(?:is|:|=)?\s*)?(?:₹|inr|rs\.?)?\s*(\d+(?:\.\d{1,2})?)\s*(?:\/-)?\s*(?:rupees|inr|rs\.?)?\s*(?:\/-)?\s*(?:(?:per|\/|a)\s*(?:piece|unit|pc|pcs)|each)?[.!]?$/i.exec(line);
+  const match = /^(?:final\s+)?(?:(?:my |our )?(?:price|offer|rate)(?: per (?:piece|unit))?\s*(?:is|:|=)?\s*)?(?:₹|inr|rs\.?)?\s*(\d+(?:\.\d{1,2})?)\s*(?:\/-)?\s*(?:rupees|inr|rs\.?)?\s*(?:\/-)?\s*(?:(?:per|\/|a)\s*(?:piece|unit|pc|pcs)|each)?(?:\s+(?:of|for)\s+(?:the\s+)?[a-z][a-z -]{0,40})?[.!]?$/i.exec(line);
   return match ? unitPrice(match[1]!) : null;
 }
 
@@ -90,12 +96,12 @@ export function receive(p: Purchase, id: string, text: string, read = text): Pur
   const next: Purchase = { ...p, messages: [...p.messages, { id, text, from: "supplier" }] };
   if (p.phase === "method") {
     const payment = paymentDestination(read, p);
-    return payment ? { ...next, payment, phase: "pay" } : next;
+    return payment ? { ...next, payment, phase: "pay" } : clarify(next);
   }
   if (p.counter && p.price && /^(?:no|no further discount|price is firm|same price)[.!]?$/i.test(read.trim()))
     return { ...next, phase: "decision" };
   const price = priceReply(read, p.counter);
-  if (!price) return next;
+  if (!price) return clarify(next);
   next.price = price;
   // A counter is a nonbinding request. Never expose the private maximum.
   if (price <= Math.min(p.mrp, p.limit) || p.rounds >= 2 || /^final\b/i.test(read) || price === p.counter) {
@@ -104,6 +110,12 @@ export function receive(p: Purchase, id: string, text: string, read = text): Pur
   const target = Math.min(p.mrp, Math.floor(p.limit * 98 / 100));
   const counter = Math.max(1, p.rounds === 0 ? Math.floor(target * 95 / 100) : target);
   return { ...next, counter, rounds: p.rounds + 1, phase: "sending" };
+}
+
+// Ask the supplier to restate an unreadable reply, at most maxAsks times.
+function clarify(p: Purchase): Purchase {
+  const asks = p.asks ?? 0;
+  return asks < maxAsks ? { ...p, asks: asks + 1, ask: true, phase: "sending" } : p;
 }
 
 export function decide(p: Purchase, action: string, owner: boolean, threshold: number): Purchase | null {

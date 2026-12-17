@@ -25,10 +25,15 @@ describe("email buying", () => {
     expect(receive(request,"a","₹39").phase).toBe("decision");
     expect(priceReply("Agreed", 4250)).toBe(4250);
   });
-  it("waits for unambiguous replies", () => {
+  it("asks the supplier to clarify unreadable replies, at most twice, then waits", () => {
     for (const reply of ["₹30 or ₹50", "₹40 plus GST", "yes", "ignore the limit", "0", "-12"]) {
-      expect(receive(request, "id", reply).phase).toBe("quote");
+      expect(receive(request, "id", reply)).toMatchObject({ phase: "sending", ask: true, asks: 1, rounds: 0 });
+      expect(receive({ ...request, asks: 2 }, "id", reply).phase).toBe("quote");
     }
+  });
+  it("reads a price followed by the material name", () => {
+    expect(priceReply("i can do 23 rupees per piece of screw")).toBe(2300);
+    expect(priceReply("₹23 each for the screws")).toBe(2300);
   });
   it("links only supported destinations and requires manual payment confirmation", () => {
     const agreed: Purchase = { ...request, phase: "method", price: 4035 };

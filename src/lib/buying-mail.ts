@@ -1,36 +1,54 @@
 import { gmailRead } from "./gmail";
 import { mailSummary, mailText, type GmailMessage } from "./gmail-message";
-import { amount, priceReply, readReply, stripQuoted, unitPrice, type Purchase } from "./buying";
+import { amount, paymentDestination, priceReply, readReply, stripQuoted, unitPrice, type MessageKind, type Purchase } from "./buying";
 import { ollamaChat } from "./ollama";
 
-// Turns a supplier email into the canonical text receive() acts on: rules
-// first, then the local model for free-form replies. The model's price must
-// appear verbatim in the email, so it can never invent a number.
+const ambiguous = /\b(?:plus|extra|excluding|excl\.?|exclusive of|or)\b|\+/i;
+const verbatim = (text: string, price: number) => (text.match(/\d+(?:\.\d+)?/g) ?? []).some(t => unitPrice(t) === price);
+
+// Every supplier reply goes to the local model first. Its answer is only used
+// when it can be checked against the email itself (the price or payment ID must
+// appear verbatim); otherwise the deterministic rules decide. Returns the
+// canonical text receive() acts on, or the original text when unreadable.
 export async function interpret(text: string, p: Purchase): Promise<string> {
-  const rule = readReply(text, p);
-  if (rule || p.phase !== "quote") return rule ?? text;
-  if (/\b(?:plus|extra|excluding|excl\.?|exclusive of|or)\b|\+/i.test(text)) return text;
-  const raw = await ollamaChat("documents",
-    "You read a supplier's email reply to a buyer's price request. Return JSON only: " +
-    '{"kind":"price"|"refuse"|"accept"|"unclear","price_per_piece":number|null,"final":boolean}. ' +
-    "price: the email states exactly one all-inclusive price per piece in INR. refuse: no further discount, keeps the earlier price. " +
-    "accept: agrees to the buyer's proposed price. final: the supplier says the price is final, firm or their best. " +
-    "If there are several prices, conditions or the total only, use unclear.",
-    text.slice(0, 2000));
-  try {
-    const r = JSON.parse(raw ?? "");
-    if (r.kind === "refuse" && p.counter) return "No";
-    if (r.kind === "accept" && p.counter) return "Agreed";
-    if (r.kind !== "price" || typeof r.price_per_piece !== "number") return text;
-    const figure = String(r.price_per_piece);
-    const price = unitPrice(figure);
-    const tokens = text.match(/\d+(?:\.\d+)?/g) ?? [];
-    if (!price || !tokens.some(t => unitPrice(t) === price) || !priceReply("₹" + amount(price))) return text;
-    return (r.final === true ? "Final ₹" : "₹") + amount(price);
-  } catch { return text; }
+  return (await modelRead(text, p)) ?? readReply(text, p) ?? text;
+}
+
+async function modelRead(text: string, p: Purchase): Promise<string | null> {
+  const method = p.phase === "method";
+  const raw = await ollamaChat("documents", method
+    ? "You read a supplier's email that should say how they want to be paid. Return JSON only: " +
+      '{"upi_id":string|null,"link":string|null}. Copy the UPI ID (like name@okaxis) or the https payment link exactly as written. Use null when absent.'
+    : "Extract the supplier's offer from their email reply. Return JSON only: " +
+      '{"price_per_piece":number|null,"kind":"offer"|"refuse"|"accept"|"unclear"}. ' +
+      "offer: the supplier writes a price per piece (per piece, each, per unit, per item, a rate), in digits. Put that number in price_per_piece. " +
+      "refuse: no number, says they cannot reduce further. accept: no number, agrees to the buyer's proposed price. " +
+      "unclear: several different prices, extra charges such as plus GST, conditions, only a total, or no price.",
+    // The buyer's last email tells the model what "ok" or "done" refers to.
+    "Buyer's email:\n" + ([...p.messages].reverse().find(m => m.from === "agent")?.text.slice(0, 800) ?? "") +
+      "\n\nSupplier's reply:\n" + text.slice(0, 2000));
+  let r;
+  try { r = JSON.parse(raw ?? ""); } catch { return null; }
+  if (!r || typeof r !== "object") return null;
+  if (method) {
+    for (const value of [r.upi_id, r.link]) {
+      if (typeof value === "string" && text.includes(value.trim()) && paymentDestination(value.trim(), p)) return value.trim();
+    }
+    return null;
+  }
+  if (r.kind === "refuse" && p.counter) return "No";
+  if (typeof r.price_per_piece !== "number") return r.kind === "accept" && p.counter ? "Agreed" : null;
+  // Small models mislabel kind and finality; trust only a price written in
+  // the email, and judge finality from the email's own words.
+  const price = unitPrice(String(r.price_per_piece));
+  if (!price || ambiguous.test(text) || !verbatim(text, price) || !priceReply("₹" + amount(price))) return null;
+  return (/\b(?:final|firm|best and final|last price|lowest)\b/i.test(text) ? "Final ₹" : "₹") + amount(price);
 }
 
 export function outgoing(p: Purchase, payment: boolean, question: string | null) {
+  if (p.ask) return wasMethod(p)
+    ? "Thank you. We could not read the payment details. Please reply with just your UPI ID (for example name@okaxis) or a Razorpay, Cashfree or PayU checkout link."
+    : "Thank you for your reply. To avoid any misunderstanding, could you please reply with just one all-inclusive price per piece in INR, for example ₹42.50? Prefix it with “Final” if it is your firm price.";
   if (payment && p.price) return [
     `We confirm ${p.quantity} pieces of ${p.material} at ₹${amount(p.price)} per piece, total ₹${amount(p.price * p.quantity)}.`,
     "How would you like to be paid? Please reply with just your UPI ID or a Razorpay, Cashfree or PayU checkout link for that total."
@@ -41,6 +59,15 @@ export function outgoing(p: Purchase, payment: boolean, question: string | null)
     ? `${opener} Our proposal is ₹${amount(p.counter)} per piece for ${p.quantity} pieces of ${p.material}, subject to buyer approval.`
     : `Please quote your all-inclusive price per piece for ${p.quantity} pieces of ${p.material}.`;
   return intro + "\n\nPlease reply with just the price per piece in INR, for example ₹42.50. Prefix it with “Final” if firm. This is a price enquiry, not an order.";
+}
+
+// A clarification during payment collection happens after the buyer confirmed.
+export function wasMethod(p: Purchase) {
+  return p.messages.some(m => m.from === "agent" && (m.kind === "payment" || /How would you like to be paid\?/.test(m.text)));
+}
+
+export function messageKind(p: Purchase, payment: boolean): MessageKind {
+  return p.ask ? "clarify" : payment ? "payment" : p.counter ? "counter" : "request";
 }
 
 export async function dispatch(token: string, id: string, p: Purchase, body: string) {

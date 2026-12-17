@@ -7,6 +7,34 @@ import { formatINR } from "@/lib/format";
 import { requireUser } from "@/lib/session";
 import { getOrganization, getSuppliers } from "@/lib/queries";
 import { gmailSession } from "@/lib/gmail";
+import { AgentStatus, type AgentTone } from "@/components/agent-status";
+import { maxAsks, type Purchase } from "@/lib/buying";
+
+const possessive = (name: string) => name + (/s$/i.test(name) ? "’" : "’s");
+const clip = (text: string) => text.length > 220 ? text.slice(0, 220).trimEnd() + "…" : text;
+
+// What the agent last did, derived from the conversation itself.
+function agentStatus(p: Purchase): { tone: AgentTone; title: string; detail: string; preview?: string } | null {
+  const last = p.messages.at(-1);
+  const total = p.price ? formatINR(p.price * p.quantity) : "";
+  if (p.phase === "sending") return { tone: "sent", title: "Agent is sending a message", detail: "Emailing " + p.email + "." };
+  if (p.phase === "decision") return { tone: "done", title: "Agent finished negotiating",
+    detail: `${possessive(p.supplier)} final offer is ${formatINR(p.price!)} per piece after ${p.rounds} ${p.rounds === 1 ? "counteroffer" : "counteroffers"}.` };
+  if (p.phase === "pay") return { tone: "done", title: "Agent received payment details", detail: "Pay " + total + " below, then mark payment done." };
+  if (p.phase !== "quote" && p.phase !== "method") return null;
+  if (last?.from === "supplier") return { tone: "help", title: "Agent needs your help",
+    detail: `Still unclear after ${maxAsks} clarification requests. Reply to ${p.supplier} in Gmail.`, preview: clip(last.text) };
+  const kind = last?.kind ?? (p.phase === "method" ? "payment" : p.counter ? "counter" : "request");
+  const unclear = [...p.messages].reverse().find(m => m.from === "supplier")?.text;
+  if (kind === "clarify") return { tone: "clarify", title: "Agent needs clarification",
+    detail: `${possessive(p.supplier)} reply was unclear, so the agent asked them to restate ${p.phase === "method" ? "their UPI ID or payment link" : "one price per piece"} (${p.asks ?? 1} of ${maxAsks}).`,
+    preview: unclear && clip(unclear) };
+  if (kind === "payment") return { tone: "sent", title: "Agent sent message",
+    detail: `Confirmed ${formatINR(p.price!)} per piece and asked ${p.supplier} how to pay ${total}.` };
+  if (kind === "counter") return { tone: "sent", title: "Agent sent message",
+    detail: `Counteroffer ${p.rounds} of 2: ${formatINR(p.counter!)} per piece. Waiting for ${possessive(p.supplier)} reply.` };
+  return { tone: "sent", title: "Agent sent message", detail: `Asked ${p.supplier} for a price per piece. Waiting for their reply.` };
+}
 
 function Choice({ row, action, label }: { row: Thread; action: string; label: string }) {
   return <ActionForm action={choosePurchase} inline submitLabel={label}
@@ -33,24 +61,19 @@ export default async function Inbox() {
       {session ? <a className="btn" href="/api/auth/gmail/start">Connect Gmail</a> : <p>Configure Gmail in Settings first.</p>}
     </Card>}
     {!rows.length && <Card title="No requests yet"><p>Add a supplier and send your first requirement. Prices and payment requests will appear here.</p></Card>}
-    {pending.some(r => ["quote","method","approved"].includes(r.data.phase)) && buyer && session?.connected && <p className="meta">Keep the workspace open to check Gmail every 20 seconds. Up to two counteroffers per request.</p>}
+    {pending.some(r => ["quote","method","approved"].includes(r.data.phase)) && buyer && session?.connected && <p className="meta">Supplier replies appear here within a few seconds while this page is open. Up to two counteroffers per request.</p>}
     {[...pending, ...closed].map(row => {
       const p = row.data;
       const total = (p.price ?? 0) * p.quantity;
       const above = !!p.price && p.price > p.limit;
       const needsOwner = !!threshold && total >= threshold && user.role !== "owner";
-      const last = p.messages.at(-1);
       const waiting = p.phase === "quote" || p.phase === "method";
+      const canSync = user.id === row.creator && row.mailbox === session?.connected?.email;
+      const status = agentStatus(p);
       return <Card key={row.id} title={p.material} description={p.supplier + " · " + p.quantity + " pieces"}>
         <div className="stack-sm">
-          {waiting && <p>{p.phase === "method" ? "Price confirmed. Waiting for payment details." :
-            p.rounds ? `Counteroffer ${p.rounds} of 2 sent at ${formatINR(p.counter!)} per piece. Waiting for a reply.` : "Request sent. Waiting for the supplier’s price."}</p>}
-          {waiting && (user.id !== row.creator || row.mailbox !== session?.connected?.email) &&
-            <p className="meta">Sync requires the original buyer to connect {row.mailbox}.</p>}
-          {waiting && last?.from === "supplier" && <div className="card-muted">
-            <p style={{whiteSpace:"pre-wrap"}}>{last.text}</p>
-            <p>Reply needs clarification. Ask for {p.phase === "quote" ? "one price per piece, such as ₹42" : "a UPI ID or supported checkout link"} in this Gmail thread.</p>
-          </div>}
+          {status && <AgentStatus live={waiting && canSync} {...status} />}
+          {waiting && !canSync && <p className="meta">Sync requires the original buyer to connect {row.mailbox}.</p>}
           {p.phase === "decision" && <div className="stack-sm">
             <strong>{above ? "Decline recommended" : "Suggested settlement"} · {formatINR(p.price!)} per piece</strong>
             <p>{formatINR(total)} total · {p.rounds} {p.rounds === 1 ? "counteroffer" : "counteroffers"} · Maximum {formatINR(p.limit)} per piece</p>
@@ -60,7 +83,6 @@ export default async function Inbox() {
               <Choice row={row} action="deny" label="Deny" /></div>}
           </div>}
           {p.phase === "approved" && <p>Confirmed. The original buyer’s Gmail session will request payment details.</p>}
-          {p.phase === "sending" && <p>Sending email. Check Gmail before repeating a request if interrupted.</p>}
           {p.phase === "failed" && <p role="alert">Email send unconfirmed. Check Sent before starting another request.</p>}
           {p.phase === "pay" && p.payment && <>
             <strong>{formatINR(total)} due · {p.payment.label}</strong>

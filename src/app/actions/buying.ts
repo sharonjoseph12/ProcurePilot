@@ -7,10 +7,10 @@ import { randomUUID } from "node:crypto";
 import { actionError, type ActionState } from "@/lib/action-state";
 import { requireUser, type SessionUser } from "@/lib/session";
 import { getOrganization, getSuppliers } from "@/lib/queries";
-import { localQuestion } from "@/lib/local-negotiation";
-import { gmailSession } from "@/lib/gmail";
-import { decide, receive, unitPrice, type Purchase } from "@/lib/buying";
-import { dispatch, interpret, latestReply, outgoing } from "@/lib/buying-mail";
+import { gmailRead, gmailSession } from "@/lib/gmail";
+import { warmModel } from "@/lib/ollama";
+import { decide, maxAsks, receive, unitPrice, type Purchase } from "@/lib/buying";
+import { dispatch, interpret, latestReply, messageKind, outgoing, wasMethod } from "@/lib/buying-mail";
 import { purchases, savePurchase, type Thread } from "@/lib/buying-store";
 import { getDb } from "@/lib/db";
 import { suppliers } from "@/lib/db/schema";
@@ -18,8 +18,12 @@ import { writeAudit } from "@/lib/audit";
 
 async function send(user: SessionUser, token: string, row: Thread, payment = false) {
   const p = row.data;
-  const question = p.rounds === 1 && !payment ? await localQuestion("price") : null;
-  const text = outgoing(p, payment, question);
+  // A clarification keeps the conversation in whichever stage it was in.
+  if (p.ask) payment = false;
+  // Fixed wording: generating one sentence with a second local model swapped
+  // models in memory and added ~3s before every counteroffer.
+  const text = outgoing(p, payment, null);
+  const stage = payment || (p.ask && wasMethod(p)) ? "method" : "quote";
   let sent;
   try {
     sent = await dispatch(token, row.id, p, text);
@@ -27,8 +31,8 @@ async function send(user: SessionUser, token: string, row: Thread, payment = fal
     // A timeout can follow successful dispatch. Never retry automatically.
     return savePurchase(user, row, { ...p, phase: "failed" }, "send_unconfirmed");
   }
-  return savePurchase(user, row, { ...p, ...sent, phase: payment ? "method" : "quote",
-    messages: [...p.messages, { id: sent.lastSent, text, from: "agent" }] }, "sent");
+  return savePurchase(user, row, { ...p, ...sent, ask: false, phase: stage,
+    messages: [...p.messages, { id: sent.lastSent, text, from: "agent", kind: messageKind(p, payment) }] }, p.ask ? "clarify" : "sent");
 }
 
 export async function addContact(_: ActionState, form: FormData): Promise<ActionState> {
@@ -96,32 +100,67 @@ export async function choosePurchase(_: ActionState, form: FormData): Promise<Ac
   return { ok: true };
 }
 
+// Cheap change check (one small Gmail call). The client polls this and only
+// runs the full sync when the mailbox actually changed.
+export async function mailboxVersion(): Promise<string | null> {
+  const session = await gmailSession();
+  if (!session?.connected) return null;
+  // Load the reply reader now so the first supplier reply doesn't wait on it.
+  void warmModel("documents");
+  try {
+    const profile = await gmailRead<{ historyId?: string }>(session.connected.token, "profile?fields=historyId");
+    return profile.historyId ?? null;
+  } catch { return null; }
+}
+
 export async function syncPurchases() {
+  const started = Date.now();
   const session = await gmailSession();
   if (!session?.connected) return "Reconnect Gmail to resume supplier replies.";
   const { user, connected } = session;
   let changed = false;
   let failed = false;
-  for (const row of purchases(user.orgId)) {
-    if (row.creator !== user.id || row.mailbox !== connected.email) continue;
+  const timings: string[] = [];
+  const mine = purchases(user.orgId).filter(row => row.creator === user.id && row.mailbox === connected.email);
+  for (const row of mine.filter(r => r.data.phase === "approved")) {
+    const claimed = savePurchase(user, row, { ...row.data, phase: "sending" }, "payment_request");
+    if (claimed) await send(user, connected.token, claimed, true);
+    changed = true;
+  }
+  // Fetch every waiting Gmail thread at once instead of one after another.
+  const waiting = mine.filter(r => r.data.phase === "quote" || r.data.phase === "method");
+  const fetchStart = Date.now();
+  const replies = await Promise.all(waiting.map(row => latestReply(connected.token, row.data).catch(() => { failed = true; return undefined; })));
+  timings.push(`gmail ${waiting.length} threads ${Date.now() - fetchStart}ms`);
+  for (const [i, row] of waiting.entries()) {
     const p = row.data;
-    if (p.phase === "approved") {
-      const claimed = savePurchase(user, row, { ...p, phase: "sending" }, "payment_request");
-      if (claimed) await send(user, connected.token, claimed, true);
-      changed = true;
-      continue;
-    }
-    if (p.phase !== "quote" && p.phase !== "method") continue;
+    const reply = replies[i];
     try {
-      const reply = await latestReply(connected.token, p);
-      if (!reply) continue;
-      const next = receive({ ...p, replyTo: reply.replyTo }, reply.id, reply.text, await interpret(reply.text, p));
+      let next: Purchase;
+      const modelStart = Date.now();
+      if (reply) {
+        next = receive({ ...p, replyTo: reply.replyTo }, reply.id, reply.text, await interpret(reply.text, p));
+      } else {
+        // A reply saved earlier but never acted on (e.g. read before the model
+        // was available) is re-read instead of waiting forever.
+        const last = p.messages.at(-1);
+        if (last?.from !== "supplier" || (p.asks ?? 0) >= maxAsks) continue;
+        const before = { ...p, messages: p.messages.slice(0, -1) };
+        next = receive(before, last.id, last.text, await interpret(last.text, before));
+        if (next.phase === p.phase) continue;
+      }
+      timings.push(`model ${Date.now() - modelStart}ms`);
       const saved = savePurchase(user, row, next, "reply");
       if (!saved) continue;
       changed = true;
-      if (next.phase === "sending") await send(user, connected.token, saved);
+      if (next.phase === "sending") {
+        const sendStart = Date.now();
+        await send(user, connected.token, saved);
+        timings.push(`send ${Date.now() - sendStart}ms`);
+      }
     } catch { failed = true; }
   }
   if (changed) revalidatePath("/app", "layout");
-  return failed ? "Gmail check failed. Retrying automatically." : "";
+  if (process.env.NODE_ENV === "development") console.info(`[mail-sync] ${Date.now() - started}ms · ${timings.join(" · ")}`);
+  return failed ? "Gmail check failed. Refresh to try again." : "";
 }

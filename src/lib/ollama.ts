@@ -24,7 +24,8 @@ export async function ollamaChat(task: keyof typeof models, system: string, cont
       method: "POST", headers: { "Content-Type": "application/json" },
       cache: "no-store", redirect: "error", signal: AbortSignal.timeout(json ? 60000 : 20000),
       body: JSON.stringify({
-        model: models[task], stream: false,
+        // Stay loaded between supplier replies; a cold load costs ~2s per call.
+        model: models[task], stream: false, keep_alive: "30m",
         ...(json ? { think: false, format: "json" } : {}),
         messages: [
           { role: "system", content: system },
@@ -40,4 +41,16 @@ export async function ollamaChat(task: keyof typeof models, system: string, cont
   } catch {
     return null;
   }
+}
+
+/** Loads a model into memory (no-op if already loaded) without generating. */
+export async function warmModel(task: keyof typeof models) {
+  if (process.env.LOCAL_AI !== "true") return;
+  try {
+    await fetch(url + "/generate", {
+      method: "POST", headers: { "Content-Type": "application/json" }, cache: "no-store", redirect: "error",
+      body: JSON.stringify({ model: models[task], keep_alive: "30m", options: { num_ctx: 8192 } }),
+      signal: AbortSignal.timeout(30000),
+    });
+  } catch { /* Best effort only. */ }
 }
