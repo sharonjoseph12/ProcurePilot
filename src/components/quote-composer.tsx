@@ -2,7 +2,6 @@
 
 import { FluidNav } from "./fluid-nav";
 import { ChatImport } from "./chat-import";
-import { VoiceInput } from "./voice-input";
 import { useActionState, useRef, useState, useTransition } from "react";
 import { extractDocumentForQuote } from "@/app/actions/integrations";
 import { SubmitButton } from "@/components/action-form";
@@ -22,7 +21,6 @@ export function QuoteComposer({
   quantity,
   unit,
   suppliers,
-  voiceEnabled = false,
   llmConfigured = false,
   llmProvider = null,
 }: {
@@ -31,7 +29,6 @@ export function QuoteComposer({
   quantity: number;
   unit: string;
   suppliers: Array<{ id: string; name: string }>;
-  voiceEnabled?: boolean;
   llmConfigured?: boolean;
   llmProvider?: string | null;
 }) {
@@ -147,12 +144,11 @@ export function QuoteComposer({
       <input type="hidden" name="documentId" value={documentId} />
 
       <FluidNav label="Quote source" className="view-links">
-        {["Message", "WhatsApp", "Document", ...(voiceEnabled ? ["Voice"] : [])].map(item =>
+        {["Message", "WhatsApp", "Document"].map(item =>
           <button key={item} type="button" disabled={extractPending} aria-current={source === item ? "page" : undefined}
             onClick={() => setSource(item)}>{item}</button>)}
       </FluidNav>
       {source === "WhatsApp" && <ChatImport onUse={applyText} />}
-      {source === "Voice" && <VoiceInput onUse={applyText} />}
       {source === "Document" &&
       <div className="card-muted stack-sm">
         <div className="spread">

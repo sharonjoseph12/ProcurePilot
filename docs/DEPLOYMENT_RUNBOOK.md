@@ -7,7 +7,7 @@ Required / recommended production environment variables (see [`.env.example`](fi
 - `DATABASE_PATH` — Persistent SQLite volume path (e.g., `/var/lib/procurepilot/procurepilot.db`), or `DATABASE_URL` when cutting over to PostgreSQL.
 - `UPLOAD_DIR` — Persistent directory/mount for supplier PDF/image uploads (`<= 8 MB` per file).
 - `SESSION_COOKIE_SECURE=true` — Enforce `Secure` flag on `httpOnly` `pp_session` cookies behind TLS termination.
-- Optional integrations: `GEMINI_API_KEY` / `OPENAI_API_KEY` (extraction/drafting), `WHATSAPP_*` (Meta Cloud API), `RESEND_API_KEY` + `EMAIL_FROM`, `APP_BASE_URL` (invite links), `OIDC_*` (enterprise SSO readiness).
+- Optional integrations: `LOCAL_AI=true` (Ollama, see docs/COMPETITION.md), `WHATSAPP_*` (Meta Cloud API), `RESEND_API_KEY` + `EMAIL_FROM`, `APP_BASE_URL` (invite links), `OIDC_*` (enterprise SSO readiness).
 
 ## 2. Database Backup & Verified Restore Drill
 

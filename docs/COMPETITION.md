@@ -2,14 +2,9 @@
 
 ## Laptop setup
 
-Use the same Linux x86_64 laptop for Next.js, SQLite and the local model. Run `pnpm ai:setup` once with internet access on a fresh checkout. It downloads and verifies [llama.cpp](https://github.com/ggml-org/llama.cpp/releases/tag/b13171) and [Qwen2.5 1.5B Instruct Q4_K_M](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF) under ignored `.local-ai/`. Keep these files outside backups and Git.
+Install Ollama on the computer running Next.js. Start the desktop app or run `pnpm ai:start`. In a second terminal run `pnpm ai:setup` to pull any missing local models. Enable `LOCAL_AI=true` in `.env.local`, run `pnpm ai:check` and start the app with `pnpm dev`. Check both model names in Settings → AI & privacy and test local drafting.
 
-1. Set `LOCAL_AI=true` in `.env.local`. This disables Gemini and OpenAI extraction and drafting, including when their keys exist.
-2. Run `pnpm ai:start` in one terminal. Keep it running. llama.cpp listens on 127.0.0.1:18089 in offline mode. Use a trusted laptop since the local endpoint has no authentication.
-3. Run `pnpm ai:check` in another terminal. Each priority must print a question. A fallback exits with a failure code. Then run `pnpm dev` and open http://127.0.0.1:3000.
-4. Disconnect Wi-Fi and repeat the model check. Open Negotiations, choose an active negotiation and load a scenario within the limit. In the buyer counteroffer form choose a priority and click **Draft with local AI**. Confirm the status reports a local draft. If a fallback appears, check the model terminal and rerun the check.
-
-The model runs on the machine hosting Next.js. A phone visiting a remote deployment uses that server. The model receives only a fixed instruction for price, freight, credit or delivery. It writes a single question. Rules calculate costs, suggest scenarios and apply approval limits. The buyer reviews, records and separately authorizes sending. The local model does not interpret scanned images or browse the market.
+The app uses 127.0.0.1 port 11434. Qwen 2.5 7B receives the selected topic and optional rehearsal category. Qwen 3.5 4B extracts fields from text or images when document parsing needs help. Review all extracted values. Rules calculate costs and enforce approval limits. If Ollama stops, standard drafts, manual entry and local OCR remain available. Voice notes require the separate Whisper setup.
 
 ## A 90-second pitch
 
@@ -30,7 +25,7 @@ Next, test supplier voice transcription accuracy and add source highlighting. Fo
 - **Negotiation rehearsal.** Open an active negotiation and choose Rehearse with AI on a scenario. Qwen gets a concession category and a qualitative history signal from prior agreements. It asks a hypothetical question. It cannot send or write a round. The history scenario appears when at least two agreements support a positive concession that would improve the current price. It replays the supplier-wide average reduction against the original landed quote, holding current fees constant. It does not estimate acceptance. Reply language selects English model-assisted questions or fixed Malayalam, Hindi or Tamil wording. Check custom terms, which stay verbatim.
 - **Supplier memory.** On the supplier page expand a product. Compare earliest and latest landed unit prices within the same product key, specification, unit and quantity. Use the linked source, quality, delivery and negotiation history for context. One observation does not establish a trend.
 - **Savings.** On the order page print the internal savings receipt separately. Projected savings equal the linked original quote less the order total. Verified savings subtract the recorded invoice total instead. Completion, full receipt, inspection, acceptance, billed quantities and cost reconciliation are required. An approved resolution can explain a variance. This is a comparison of workspace records, not a payment audit.
-- **Privacy.** In Settings → AI & privacy review the configured cloud mode, installed voice model and current local service status. Test local drafting measures the full request round trip. The rehearsal does not require a real supplier or a live channel.
+- **Privacy.** In Settings → AI & privacy review both Ollama models, the voice model and current local service status. Test local drafting measures the full request round trip. The rehearsal does not require a real supplier or a live channel.
 
 ## Data intake for a competition laptop
 

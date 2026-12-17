@@ -27,9 +27,7 @@ export function BuyerOutcomes({ data }: { data: Outcomes }) {
     <section className="buyer-outcomes" aria-label="Purchase outcomes">
       {checks.length > 0 && (
         <section className="billing-queue">
-          <p className="eyebrow">Buyer review</p>
           <h2>Check before payment</h2>
-          <p className="meta">Largest differences first. Confirm charges and receipts with the supplier.</p>
           {checks.slice(0, 3).map(item => <CheckLink key={item.id} item={item} />)}
           {checks.length > 3 && <details>
             <summary>Show {checks.length - 3} more</summary>
@@ -42,7 +40,7 @@ export function BuyerOutcomes({ data }: { data: Outcomes }) {
           <p className="eyebrow">Completed orders · All time</p>
           <h2>{verified.length === 0 ? "Awaiting invoice evidence" :
             net === 0 ? "No net change" : formatINR(Math.abs(net)) + (net > 0 ? " net savings" : " net extra cost")}</h2>
-          <p className="meta">{verified.length} of {completed} completed orders verified against invoices.</p>
+          <p className="meta">{verified.length} of {completed} orders verified against invoices.</p>
           {verified.length > 0 ? (
             <details>
               <summary>See the calculation</summary>

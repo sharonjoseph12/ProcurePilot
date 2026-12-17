@@ -6,7 +6,6 @@
   "scripts": {
     "dev": "next dev",
     "ai:setup": "bash scripts/local-ai.sh setup",
-    "voice:setup": "bash scripts/voice-setup.sh",
     "ai:start": "bash scripts/local-ai.sh",
     "ai:check": "node --import tsx scripts/check-local-ai.mjs",
     "build": "next build",

@@ -7,10 +7,8 @@ import { useEffect, useState, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 
 const LINKS = [
-  { href: "/app", label: "Overview", icon: "grid" },
   { href: "/app/inbox", label: "Inbox", icon: "inbox" },
   { href: "/app/requirements", label: "Requirements", icon: "list" },
-  { href: "/app/negotiations", label: "Negotiations", icon: "scale" },
   { href: "/app/orders", label: "Orders", icon: "box" },
   { href: "/app/suppliers", label: "Suppliers", icon: "users" },
   { href: "/app/audit", label: "Activity", icon: "clock" },
@@ -24,16 +22,6 @@ function Icon({ name }: { name: (typeof LINKS)[number]["icon"] }) {
     "aria-hidden": true,
   } as const;
 
-  if (name === "grid") {
-    return (
-      <svg {...common}>
-        <rect x="3" y="3" width="7" height="7" rx="1.5" />
-        <rect x="14" y="3" width="7" height="7" rx="1.5" />
-        <rect x="3" y="14" width="7" height="7" rx="1.5" />
-        <rect x="14" y="14" width="7" height="7" rx="1.5" />
-      </svg>
-    );
-  }
   if (name === "list") {
     return (
       <svg {...common}>
@@ -41,14 +29,6 @@ function Icon({ name }: { name: (typeof LINKS)[number]["icon"] }) {
         <circle cx="3.5" cy="6" r="1" />
         <circle cx="3.5" cy="12" r="1" />
         <circle cx="3.5" cy="18" r="1" />
-      </svg>
-    );
-  }
-  if (name === "scale") {
-    return (
-      <svg {...common}>
-        <path d="M12 4v16M6 20h12M4 8h16" />
-        <path d="M6 8l-2 5h4l-2-5zM18 8l-2 5h4l-2-5z" />
       </svg>
     );
   }
@@ -103,10 +83,7 @@ export function NavLinks({
   return (
     <FluidNav className={inSheet ? "nav" : "nav dock-links"} label={inSheet ? "All workspace pages" : "Workspace"}>
       {LINKS.map((link) => {
-        const active =
-          link.href === "/app"
-            ? pathname === "/app"
-            : pathname === link.href || pathname.startsWith(`${link.href}/`);
+        const active = pathname === link.href || pathname.startsWith(`${link.href}/`);
         const item = (
           <Link
             key={link.href}

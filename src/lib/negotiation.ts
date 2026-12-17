@@ -118,8 +118,6 @@ export type SupplierCandidate = {
   roundCount: number;
   responseRate: number | null;
   agreedNegotiationCount: number;
-  measuredDeliveries?: number;
-  onTimeDeliveryRate?: number | null;
   inspectedUnits?: number;
   defectRateBp?: number | null;
 };
@@ -731,10 +729,6 @@ export function evaluateSuppliersForRequirement(
         : 0;
     const verificationPenalty = c.supplierVerification === "verified" ? 0 : 1000;
     const creditBonus = (c.creditDays ?? 0) >= 30 ? 0 : 600;
-    const reliabilityPenalty =
-      c.onTimeDeliveryRate !== null && c.onTimeDeliveryRate !== undefined
-        ? Math.round((100 - c.onTimeDeliveryRate) * 20)
-        : 0;
     const defectPenalty =
       c.defectRateBp !== null && c.defectRateBp !== undefined
         ? Math.min(1500, c.defectRateBp)
@@ -744,7 +738,6 @@ export function evaluateSuppliersForRequirement(
         deliveryTerm +
         verificationPenalty +
         creditBonus +
-        reliabilityPenalty +
         defectPenalty,
     );
   };
@@ -814,31 +807,9 @@ export function evaluateSuppliersForRequirement(
       parts.push(`${candidate.creditDays}-day credit`);
     }
 
-    const hasOnTime =
-      candidate.onTimeDeliveryRate !== null &&
-      candidate.onTimeDeliveryRate !== undefined;
-    const hasDefect =
-      candidate.defectRateBp !== null && candidate.defectRateBp !== undefined;
-    let outcomeSuffix = "Delivery & defect history: not yet measured.";
-    if (hasOnTime || hasDefect) {
-      const outcomeParts: string[] = [];
-      if (hasOnTime) {
-        outcomeParts.push(
-          `${candidate.onTimeDeliveryRate}% on-time (${candidate.measuredDeliveries ?? 0} measured)`,
-        );
-      } else {
-        outcomeParts.push("on-time delivery not yet measured");
-      }
-      if (hasDefect) {
-        outcomeParts.push(
-          `${((candidate.defectRateBp ?? 0) / 100).toFixed(2)}% defect rate (${candidate.inspectedUnits ?? 0} inspected)`,
-        );
-      } else {
-        outcomeParts.push("defect rate not yet measured");
-      }
-      outcomeSuffix = `Verified outcomes: ${outcomeParts.join(" · ")}.`;
-    }
-
+    const outcomeSuffix = candidate.defectRateBp == null
+      ? "Defect history not yet measured."
+      : `${(candidate.defectRateBp / 100).toFixed(2)}% defect rate (${candidate.inspectedUnits ?? 0} inspected).`;
     return {
       ...candidate,
       rank: index + 1,

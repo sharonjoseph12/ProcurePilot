@@ -4,11 +4,11 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: {
-    default: "ProcurePilot — procurement that remembers",
+    default: "ProcurePilot — buy by email",
     template: "%s · ProcurePilot",
   },
   description:
-    "Capture purchase requirements, normalize supplier quotes, and compare landed costs against your own procurement history.",
+    "Ask a supplier for a price, review the offer in your inbox and record payment.",
   applicationName: "ProcurePilot",
   formatDetection: { telephone: false },
 };

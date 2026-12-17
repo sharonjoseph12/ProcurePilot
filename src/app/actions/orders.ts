@@ -28,7 +28,6 @@ import { syncReconciliation } from "@/lib/sync-reconciliation";
 import { requireUser } from "@/lib/session";
 import {
   createPurchaseOrderSchema,
-  deliverySchema,
   inspectionSchema,
   invoiceSchema,
   parseForm,
@@ -403,131 +402,6 @@ export async function advancePurchaseOrderStatus(
       entityType: "purchase_order",
       entityId: po.id,
       detail: { from: po.status, to: nextStatus, action: actionKind },
-    });
-  });
-
-  revalidateOrderPaths(po.id, po.requirementId, po.supplierId, po.negotiationId);
-  redirect(`/app/orders/${po.id}`);
-}
-
-export async function recordDelivery(
-  _previous: ActionState,
-  formData: FormData,
-): Promise<ActionState> {
-  const user = await requireUser();
-  if (user.role === "viewer") {
-    return actionError("Viewers cannot record deliveries.");
-  }
-
-  const parsed = parseForm(deliverySchema, formData);
-  if (!parsed.ok) return parsed;
-
-  const data = parsed.data;
-  if (data.receivedQuantity === 0 && !data.delayReported) {
-    return actionError("Enter received units or mark delay reported.");
-  }
-
-  const db = getDb();
-  const po = db
-    .select()
-    .from(purchaseOrders)
-    .where(and(eq(purchaseOrders.orgId, user.orgId), eq(purchaseOrders.id, data.poId)))
-    .get();
-  if (!po) return actionError("Purchase order not found.");
-  if (
-    po.status === "draft" ||
-    po.status === "awaiting_approval" ||
-    po.status === "cancelled" ||
-    po.status === "completed"
-  ) {
-    return actionError(`Cannot record delivery on a ${po.status} PO.`);
-  }
-
-  const existingDeliveries = db
-    .select({ receivedQuantity: deliveries.receivedQuantity })
-    .from(deliveries)
-    .where(and(eq(deliveries.orgId, user.orgId), eq(deliveries.poId, po.id)))
-    .all();
-  const alreadyReceived = existingDeliveries.reduce(
-    (sum, item) => sum + item.receivedQuantity,
-    0,
-  );
-  const expectedQuantity = Math.max(0, po.quantity - alreadyReceived);
-  const cumulative = alreadyReceived + data.receivedQuantity;
-  const status =
-    data.receivedQuantity === 0 && data.delayReported
-      ? "delayed"
-      : cumulative < po.quantity
-        ? "partial"
-        : "received";
-
-  const id = randomUUID();
-  const now = new Date().toISOString();
-
-  db.transaction((tx) => {
-    tx.insert(deliveries)
-      .values({
-        id,
-        orgId: user.orgId,
-        poId: po.id,
-        expectedQuantity,
-        receivedQuantity: data.receivedQuantity,
-        actualDeliveryDate: data.actualDeliveryDate,
-        status,
-        delayReported: data.delayReported,
-        revisedDeliveryDate: data.revisedDeliveryDate,
-        notes: data.notes,
-        recordedBy: user.id,
-        createdAt: now,
-      })
-      .run();
-
-    const nextPoStatus =
-      data.receivedQuantity > 0 &&
-      (po.status === "sent" || po.status === "acknowledged")
-        ? "partially_delivered"
-        : po.status;
-
-    const updatedPo = tx
-      .update(purchaseOrders)
-      .set({
-        status: nextPoStatus,
-        updatedAt: now,
-      })
-      .where(eq(purchaseOrders.id, po.id))
-      .returning()
-      .get();
-
-    if (updatedPo) syncReconciliation(tx, user.orgId, updatedPo);
-
-    if (status === "delayed" || data.delayReported) {
-      recordNotification(tx, {
-        orgId: user.orgId,
-        recipientRole: "all",
-        kind: "delay",
-        title: `Delivery delay reported on ${po.poNumber}`,
-        body: data.revisedDeliveryDate
-          ? `Revised delivery date set to ${data.revisedDeliveryDate}.`
-          : `Delivery delay reported on ${data.actualDeliveryDate}.`,
-        linkUrl: `/app/orders/${po.id}`,
-        entityType: "delivery",
-        entityId: id,
-        dedupeKey: `delay:delivery:${id}`,
-      });
-    }
-
-    writeAudit(tx, {
-      orgId: user.orgId,
-      userId: user.id,
-      action: "delivery.create",
-      entityType: "delivery",
-      entityId: id,
-      detail: {
-        poId: po.id,
-        receivedQuantity: data.receivedQuantity,
-        delayReported: data.delayReported,
-        actualDeliveryDate: data.actualDeliveryDate,
-      },
     });
   });
 

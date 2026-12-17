@@ -2,7 +2,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:
 import { cookies } from "next/headers";
 import { getActiveSessionTokenHash, getSessionUser } from "./session";
 
-export const scope = "https://www.googleapis.com/auth/gmail.readonly";
+export const scope = "https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.send";
 export const settings = "/app/settings?view=integrations";
 export const flowCookie = "pp_google_flow";
 export const accessCookie = "pp_gmail";
@@ -50,7 +50,7 @@ export async function gmailSession() {
     jar.set(name, sealed, { httpOnly: true, secure: config.origin.startsWith("https:"), sameSite: "lax", path: "/", maxAge: seconds });
   };
   const access = read(accessCookie);
-  const connected = typeof access?.token === "string" && typeof access.email === "string"
+  const connected = typeof access?.token === "string" && typeof access.email === "string" && access.sending === true
     ? { token: access.token, email: access.email } : null;
   return { user, config, read, save, connected, clear: (name: string) => jar.delete(name) };
 }

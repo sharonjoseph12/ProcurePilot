@@ -17,7 +17,7 @@ export default async function LoginPage() {
       <aside className="login-art" aria-label="ProcurePilot overview">
         <div className="login-copy">
           <h2>From first quote<br />to final receipt.</h2>
-          <p>Compare offers, negotiate terms and track every delivery in one workspace.</p>
+          <p>Request a price by email and make the final decision in your inbox.</p>
         </div>
         <div className="contours" aria-hidden="true">
           {Array.from({ length: 32 }, (_, i) => (
@@ -52,7 +52,7 @@ export default async function LoginPage() {
 
         {process.env.NODE_ENV === "development" ? (
           <ActionForm className="demo-entry" action={demoLogin} submitLabel="Try demo login" submitClassName="btn btn-ghost">
-            <p className="meta">Explore sample quotes, negotiations and orders. Each demo is private and starts fresh.</p>
+            <p className="meta">Start a private workspace. Connect Gmail to request prices.</p>
           </ActionForm>
         ) : null}
       </div>

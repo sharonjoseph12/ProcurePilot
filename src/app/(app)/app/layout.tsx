@@ -2,7 +2,8 @@ import type { Metadata } from "next";
 import { logout } from "@/app/actions/auth";
 import { MobileWorkspaceNav, NavLinks } from "@/components/nav";
 import { Logo } from "@/components/ui";
-import { getUnreadNotificationCount } from "@/lib/queries";
+import { MailSync } from "@/components/mail-sync";
+import { purchases } from "@/lib/buying-store";
 import { requireUser } from "@/lib/session";
 
 export const metadata: Metadata = {
@@ -11,7 +12,9 @@ export const metadata: Metadata = {
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const user = await requireUser();
-  const unreadInboxCount = getUnreadNotificationCount(user.orgId, user.role);
+  const rows = purchases(user.orgId);
+  const unreadInboxCount = rows.filter(r => ["decision", "pay"].includes(r.data.phase)).length;
+  const sync = user.role !== "viewer" && rows.some(r => r.creator === user.id && ["approved", "quote", "method"].includes(r.data.phase));
 
   const account = (
     <div className="sidebar-foot">
@@ -47,6 +50,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         unreadInboxCount={unreadInboxCount}
       />
       <main id="main" className="app-main" tabIndex={-1}>
+        {sync && <MailSync />}
         {children}
       </main>
     </div>

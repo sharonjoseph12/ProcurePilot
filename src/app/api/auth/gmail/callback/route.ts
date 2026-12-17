@@ -27,12 +27,12 @@ export async function GET(request: NextRequest) {
     });
     if (!response.ok) return finish("failed");
     const grant = await response.json();
-    if (grant.scope !== scope || typeof grant.access_token !== "string" ||
+    if (typeof grant.scope !== "string" || !scope.split(" ").every(s => grant.scope.split(" ").includes(s)) || typeof grant.access_token !== "string" ||
         !Number.isInteger(grant.expires_in) || grant.expires_in < 60) return finish("failed");
     const profile = await gmailRead<{emailAddress: string}>(grant.access_token, "profile?fields=emailAddress");
     if (!profile.emailAddress) return finish("failed");
     writeAudit(getDb(), { orgId: user.orgId, userId: user.id, action: "gmail.connect", entityType: "user", entityId: user.id });
-    session.save(accessCookie, { token: grant.access_token, email: profile.emailAddress }, Math.min(3600, grant.expires_in) - 30);
+    session.save(accessCookie, { token: grant.access_token, email: profile.emailAddress, sending: true }, Math.min(3600, grant.expires_in) - 30);
     return finish("connected");
   } catch { return finish("failed"); }
 }

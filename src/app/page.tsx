@@ -15,10 +15,9 @@ export default async function LandingPage() {
 
       <section className="hero">
         <div className="stack hero-copy">
-          <h1 className="display">Procurement that remembers.</h1>
+          <h1 className="display">Buy by email.</h1>
           <p className="lede">
-            One buying workspace for Indian businesses. Compare landed costs, follow up with
-            suppliers, and keep a record of the terms that worked.
+            Send a requirement, review the negotiated price in your inbox and mark payment done.
           </p>
           <div className="row">
             <Link className="btn" href="/register">Start your workspace</Link>
@@ -26,19 +25,19 @@ export default async function LandingPage() {
         </div>
 
         <aside className="hero-aside" aria-labelledby="workflow-heading">
-          <h2 id="workflow-heading">From requirement to receipt</h2>
+          <h2 id="workflow-heading">From request to order</h2>
           <dl className="hero-workflow">
             <div>
               <dt>Capture the need</dt>
-              <dd>Describe a purchase, then review the quantity, specifications, and delivery date.</dd>
+              <dd>Choose a supplier, material, quantity and price limits.</dd>
             </div>
             <div>
-              <dt>Compare supplier quotes</dt>
-              <dd>See unit price, GST, freight, and payment terms alongside landed cost.</dd>
+              <dt>Review the price</dt>
+              <dd>ProcurePilot asks for a price and makes up to two counteroffers.</dd>
             </div>
             <div>
-              <dt>Keep the evidence</dt>
-              <dd>Use past prices and recorded delivery and quality outcomes on the next purchase.</dd>
+              <dt>Place the order</dt>
+              <dd>Confirm the offer, pay the supplier and record payment in your inbox.</dd>
             </div>
           </dl>
         </aside>

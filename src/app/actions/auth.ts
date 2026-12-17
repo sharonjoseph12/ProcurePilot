@@ -27,10 +27,10 @@ export async function register(
   _previous: ActionState,
   formData: FormData,
 ): Promise<ActionState> {
-  return createWorkspace(formData, false);
+  return createWorkspace(formData);
 }
 
-async function createWorkspace(formData: FormData, demo: boolean): Promise<ActionState> {
+async function createWorkspace(formData: FormData): Promise<ActionState> {
   const parsed = parseForm(registerSchema, formData);
   if (!parsed.ok) return parsed;
 
@@ -44,9 +44,6 @@ async function createWorkspace(formData: FormData, demo: boolean): Promise<Actio
     });
   }
 
-  const examples = demo && process.env.NODE_ENV === "development"
-    ? await import("@/lib/demo-workspace")
-    : null;
   const passwordHash = await hashPassword(password);
   const now = new Date().toISOString();
   const orgId = randomUUID();
@@ -77,7 +74,6 @@ async function createWorkspace(formData: FormData, demo: boolean): Promise<Actio
           createdAt: now,
         })
         .run();
-      examples?.populateDemo(tx, orgId, userId);
       writeAudit(tx, {
         orgId,
         userId,
@@ -107,7 +103,7 @@ export async function demoLogin(): Promise<ActionState> {
   form.set("email", `demo-${randomUUID()}@example.invalid`);
   form.set("password", password);
   form.set("confirmPassword", password);
-  return createWorkspace(form, true);
+  return createWorkspace(form);
 }
 
 export async function login(

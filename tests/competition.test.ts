@@ -2,7 +2,6 @@ import { expect, it } from "vitest";
 import { savingsReceipt, priceMemory } from "../src/lib/evidence";
 import { translatedOffer } from "../src/lib/reply";
 import { parseQuote } from "../src/lib/quote-parser";
-import { transcribe } from "../src/lib/voice";
 import type { ReconciliationSummary } from "../src/lib/purchase";
 
 const summary: ReconciliationSummary = {
@@ -43,9 +42,4 @@ it.each(["ml","hi","ta"] as const)("keeps exact terms in %s", language => {
 it("parses spoken currency, GST and freight", () => {
   expect(parseQuote("125 rupees per unit, 5 percent GST, freight 200 rupees", 50))
     .toMatchObject({ unitPricePaise: 12500, gstRateBp: 500, transportPaise: 20000 });
-});
-
-it("rejects unsupported speech options before spawning a process", async () => {
-  await expect(transcribe(Buffer.from("x"), "-f", true)).rejects.toThrow("supported language");
-  await expect(transcribe(Buffer.alloc(6000001), "ml", false)).rejects.toThrow("6 MB");
 });

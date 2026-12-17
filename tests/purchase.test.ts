@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  buildDelaySuggestions,
   computeInvoiceTotal,
   computeVerifiedSupplierMetrics,
   formatPoNumber,
@@ -107,10 +106,10 @@ describe("reconcilePurchaseOrder", () => {
     });
 
     expect(result.status).toBe("resolved");
-    expect(result.flags.some((f) => f.code === "delayed_delivery")).toBe(true);
+    expect(result.flags.some((f) => f.message.includes("schedule"))).toBe(false);
   });
 
-  it("reports warnings without blocking completion when no discrepancy exists", () => {
+  it("ignores arrival timing when quantities and totals match", () => {
     const result = reconcilePurchaseOrder({
       poQuantity: 100,
       poTotalPaise: 1_000_000,
@@ -130,55 +129,24 @@ describe("reconcilePurchaseOrder", () => {
     });
 
     expect(result.status).toBe("matched");
-    expect(result.flags).toMatchObject([{ code: "delayed_delivery", severity: "warning" }]);
+    expect(result.flags).toEqual([]);
   });
 });
 
-describe("buildDelaySuggestions and computeVerifiedSupplierMetrics", () => {
-  it("provides concrete recovery actions for delayed POs", () => {
-    const suggestions = buildDelaySuggestions({
-      outstandingQuantity: 500,
-      unit: "pcs",
-      alternativeQuotesCount: 2,
-      promisedDeliveryDate: "2026-12-15",
-    });
-    expect(suggestions.some((s) => s.includes("500 pcs"))).toBe(true);
-    expect(suggestions.some((s) => s.includes("2 alternative quoted suppliers"))).toBe(true);
-  });
-
-  it("keeps unmeasured delivery/defect metrics null until verified outcomes exist", () => {
+describe("computeVerifiedSupplierMetrics", () => {
+  it("keeps unmeasured defect metrics null until verified outcomes exist", () => {
     const empty = computeVerifiedSupplierMetrics({
-      deliveries: [],
       inspections: [],
       completedOrderCount: 0,
     });
-    expect(empty.onTimeDeliveryRate).toBeNull();
     expect(empty.defectRateBp).toBeNull();
 
     const measured = computeVerifiedSupplierMetrics({
-      deliveries: [
-        {
-          receivedQuantity: 1000,
-          actualDeliveryDate: "2026-12-10",
-          promisedDeliveryDate: "2026-12-12",
-          delayReported: false,
-        },
-        {
-          receivedQuantity: 1000,
-          actualDeliveryDate: "2026-12-15",
-          promisedDeliveryDate: "2026-12-12",
-          delayReported: true,
-        },
-      ],
       inspections: [
         { inspectedQuantity: 2000, acceptedQuantity: 1963, defectiveQuantity: 37 },
       ],
       completedOrderCount: 1,
     });
-    expect(measured.measuredDeliveries).toBe(2);
-    expect(measured.onTimeDeliveries).toBe(1);
-    expect(measured.onTimeDeliveryRate).toBe(50);
-    expect(measured.averageDelayDays).toBe(1.5);
     expect(measured.defectRateBp).toBe(185); // 37/2000 = 1.85%
   });
 });

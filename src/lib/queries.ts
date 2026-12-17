@@ -28,7 +28,6 @@ import {
   type Role,
 } from "./db/schema";
 import { buyerOutcomes } from "./buyer-outcomes";
-import { todayIST } from "./format";
 import { parseCreditDays, type PastSupplierNegotiation } from "./negotiation";
 import { computeVerifiedSupplierMetrics } from "./purchase";
 
@@ -274,48 +273,6 @@ export function getOutreachFollowUpsForRequirement(orgId: string, requirementId:
     .all();
 }
 
-export function getDeliveryQueue(orgId: string) {
-  const today = todayIST();
-  const openDeliveries = getDb()
-    .select({
-      id: purchaseOrders.id,
-      promisedDeliveryDate: purchaseOrders.promisedDeliveryDate,
-      outstanding: sql<number>`${purchaseOrders.quantity} - coalesce(sum(${deliveries.receivedQuantity}), 0)`,
-      reportedDelay: sql<number>`coalesce(max(${deliveries.delayReported}), 0)`,
-    })
-    .from(purchaseOrders)
-    .leftJoin(deliveries, and(eq(deliveries.poId, purchaseOrders.id), eq(deliveries.orgId, orgId)))
-    .where(and(
-      eq(purchaseOrders.orgId, orgId),
-      inArray(purchaseOrders.status, ["sent", "acknowledged", "partially_delivered"]),
-    ))
-    .groupBy(purchaseOrders.id)
-    .all();
-
-  const byOrder = new Map<string, {
-    status: "expected" | "delayed" | "undated";
-    outstanding: number;
-    reported: boolean;
-  }>();
-  let delayed = 0;
-  let expected = 0;
-  for (const delivery of openDeliveries) {
-    const { promisedDeliveryDate, outstanding } = delivery;
-    if (outstanding <= 0) continue;
-    const reported = delivery.reportedDelay > 0;
-    if (reported || (promisedDeliveryDate && promisedDeliveryDate < today)) {
-      delayed++;
-      byOrder.set(delivery.id, { status: "delayed", outstanding, reported });
-    } else {
-      if (promisedDeliveryDate) expected++;
-      byOrder.set(delivery.id, {
-        status: promisedDeliveryDate ? "expected" : "undated", outstanding, reported,
-      });
-    }
-  }
-  return { byOrder, delayed, expected };
-}
-
 export function getBuyerOutcomes(orgId: string) {
   const db = getDb();
   const inspected = db.select({
@@ -491,9 +448,6 @@ export function getDashboard(orgId: string) {
     )
     .get();
 
-  const deliveryQueue = getDeliveryQueue(orgId);
-  const delayedOrders = deliveryQueue.delayed;
-  const expectedDeliveries = deliveryQueue.expected;
 
   const recentOrders = db
     .select({
@@ -523,28 +477,6 @@ export function getDashboard(orgId: string) {
     .groupBy(suppliers.id, suppliers.name)
     .orderBy(desc(sql`sum(${purchaseOrders.totalPaise})`), asc(suppliers.name)).all();
 
-  const supplierPerformance = db
-    .select({
-      id: suppliers.id,
-      name: suppliers.name,
-      measured: count(),
-      onTime: sql<number>`sum(case when ${deliveries.actualDeliveryDate} <= ${purchaseOrders.promisedDeliveryDate} then 1 else 0 end)`,
-      firstDelivery: sql<string>`min(${deliveries.actualDeliveryDate})`,
-      lastDelivery: sql<string>`max(${deliveries.actualDeliveryDate})`,
-    })
-    .from(deliveries)
-    .innerJoin(purchaseOrders, and(eq(purchaseOrders.id, deliveries.poId), eq(purchaseOrders.orgId, orgId)))
-    .innerJoin(suppliers, and(eq(suppliers.id, purchaseOrders.supplierId), eq(suppliers.orgId, orgId)))
-    .where(and(
-      eq(deliveries.orgId, orgId),
-      gt(deliveries.receivedQuantity, 0),
-      isNotNull(purchaseOrders.promisedDeliveryDate),
-    ))
-    .groupBy(suppliers.id)
-    .orderBy(desc(sql`max(${deliveries.actualDeliveryDate})`), asc(suppliers.name), asc(suppliers.id))
-    .limit(3)
-    .all();
-
   return {
     activeRequirements: active?.value ?? 0,
     quotesRecorded: quoteTotal?.value ?? 0,
@@ -553,13 +485,10 @@ export function getDashboard(orgId: string) {
     ongoingNegotiations: ongoingNegotiations?.value ?? 0,
     pendingApprovals: (pendingApprovals?.value ?? 0) + (awaitingPoApprovals?.value ?? 0),
     activeOrders: activeOrders?.value ?? 0,
-    delayedOrders,
-    expectedDeliveries,
     openDiscrepancies: openDiscrepancies?.value ?? 0,
     recent,
     negotiationItems,
     recentOrders,
-    supplierPerformance,
     supplierSpend,
     activity,
   };
@@ -902,18 +831,6 @@ export function getSupplierPurchaseOrders(orgId: string, supplierId: string) {
 
 export function getSupplierVerifiedMetrics(orgId: string, supplierId: string) {
   const db = getDb();
-  const deliveryRows = db
-    .select({
-      receivedQuantity: deliveries.receivedQuantity,
-      actualDeliveryDate: deliveries.actualDeliveryDate,
-      promisedDeliveryDate: purchaseOrders.promisedDeliveryDate,
-      delayReported: deliveries.delayReported,
-    })
-    .from(deliveries)
-    .innerJoin(purchaseOrders, eq(purchaseOrders.id, deliveries.poId))
-    .where(and(eq(deliveries.orgId, orgId), eq(purchaseOrders.supplierId, supplierId)))
-    .all();
-
   const inspectionRows = db
     .select({
       inspectedQuantity: inspections.inspectedQuantity,
@@ -938,7 +855,6 @@ export function getSupplierVerifiedMetrics(orgId: string, supplierId: string) {
     .get();
 
   return computeVerifiedSupplierMetrics({
-    deliveries: deliveryRows,
     inspections: inspectionRows,
     completedOrderCount: completed?.value ?? 0,
   });

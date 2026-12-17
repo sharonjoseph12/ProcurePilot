@@ -21,32 +21,30 @@ export function GmailSearch({ email, localAI, configured = true }: {
         <strong style={{overflowWrap: "anywhere"}}>{email}</strong>
         <form action={disconnectGmail}><button className="btn btn-ghost btn-sm">Disconnect locally</button></form>
       </div>
-      <form action={search} className="stack-sm">
-        <label className="eyebrow" htmlFor="gmail-search">Search Gmail</label>
-        <input name="keywords" id="gmail-search" className="input" maxLength={250} required
+      <form action={search} className="row">
+        <label className="sr-only" htmlFor="gmail-search">Search Gmail</label>
+        <input name="keywords" id="gmail-search" className="input mail-query" maxLength={250} required
           value={query} onChange={e => setQuery(e.target.value)} />
-        <div className="spread">
-          <span className="meta">Includes sent mail. Only selected messages are opened.</span>
-          <SubmitButton label="Find supplier mail" />
-        </div>
+        <SubmitButton label="Search Gmail" />
       </form>
       {state.error && <p role="alert">{state.error}</p>}
       {pending && <p role="status">Checking message headers…</p>}
       {!pending && messages && <div className="stack-sm">
         <p role="status">{messages.length
-          ? `${messages.length} headers scanned · ${likely} likely supplier messages by subject`
+          ? `${messages.length} matches · ${likely} likely supplier emails`
           : "No matches. Try a supplier email address or a different date range."}</p>
-        {messages.length === 10 && <p className="meta">Showing the first 10 matches. Narrow your Gmail search to see other messages.</p>}
+        {messages.length === 10 && <p className="meta">First 10 only. Narrow your search for more.</p>}
         {messages.map(message => <MailChoice key={message.id} message={message} email={email} localAI={localAI} />)}
       </div>}
-      <p className="meta">Session access lasts up to one hour. To remove Google’s grant, visit <a href="https://myaccount.google.com/connections" className="link" target="_blank" rel="noreferrer">Google connections</a>.</p>
+      <p className="meta">Access lasts up to one hour. Revoke via <a href="https://myaccount.google.com/connections" className="link" target="_blank" rel="noreferrer">Google connections</a>.</p>
     </> : configured ? <div className="row">
       <a className="btn" href="/api/auth/gmail/start">Connect Gmail</a>
       <span className="meta">Read-only access for up to one hour.</span>
-    </div> : <p>Gmail is unavailable. Paste a message to review it privately.</p>}
+    </div> : <p>Gmail is unavailable.</p>}
     <details className="disclosure" open={!email}>
       <summary>Analyze pasted email</summary>
-      <form className="stack-sm" onSubmit={event => {
+      {pasted && <button type="button" className="link" onClick={() => setPasted("")}>Edit message</button>}
+      <form className="stack-sm" style={pasted ? { display: "none" } : undefined} onSubmit={event => {
         event.preventDefault();
         setPasted(String(new FormData(event.currentTarget).get("body")).trim());
       }}>
@@ -81,7 +79,7 @@ function MailChoice({ message, email, localAI }: {
       </div>
       <div className="row">
         <a className="link" href={`https://mail.google.com/mail/?authuser=${encodeURIComponent(email)}#all/${encodeURIComponent(message.id)}`} target="_blank" rel="noreferrer">Gmail ↗</a>
-        <button type="button" className="btn btn-sm" disabled={loading} aria-expanded={!!result.body} onClick={read}>
+        <button type="button" className="btn btn-ghost btn-sm" disabled={loading} aria-expanded={!!result.body} onClick={read}>
           {loading ? "Extracting…" : result.body ? "Close review" : "Extract quotes"}
         </button>
       </div>

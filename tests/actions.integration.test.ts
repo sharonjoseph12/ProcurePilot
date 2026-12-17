@@ -1,7 +1,6 @@
 import { agreementReview } from "@/lib/agreement-review";
 import { createHmac, randomUUID } from "node:crypto";
 import { NextRequest } from "next/server";
-import { todayIST } from "@/lib/format";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
@@ -92,6 +91,7 @@ beforeEach(async () => {
   const db = getDb();
   for (const table of [
     schema.auditLog,
+    schema.buyingThreads,
     schema.priceHistory,
     schema.systemEvents,
     schema.rateLimits,
@@ -133,15 +133,10 @@ describe("registration and sign-in", () => {
       const owners = getDb().select().from(schema.users).all();
       expect(new Set(owners.map((owner) => owner.orgId)).size).toBe(2);
       expect(owners.every((owner) => owner.email.endsWith("@example.invalid"))).toBe(true);
-      expect(getDb().select().from(schema.auditLog).all()).toHaveLength(4);
+      expect(getDb().select().from(schema.auditLog).all()).toHaveLength(2);
       for (const owner of owners) {
-        expect(queries.getDashboard(owner.orgId)).toMatchObject({
-          suppliers: 5, quotesRecorded: 7, awaitingReply: 1, expectedDeliveries: 1,
-          delayedOrders: 1, openDiscrepancies: 1, pendingApprovals: 1,
-        });
-        const orders = queries.getPurchaseOrders(owner.orgId);
-        expect(orders).toHaveLength(3);
-        expect(orders.find((order) => order.status === "completed")?.reconciliationStatus).toBe("matched");
+        expect(queries.getSuppliers(owner.orgId)).toHaveLength(0);
+        expect(queries.getPurchaseOrders(owner.orgId)).toHaveLength(0);
       }
       vi.stubEnv("NODE_ENV", "production");
       expect((await run(auth.demoLogin, {})).result).toMatchObject({ ok: false });
@@ -949,20 +944,6 @@ describe("purchase lifecycle, four-way reconciliation, and verified memory", () 
     ]);
     expect(queries.getSourcingOrderHistory(owner.orgId, "different product")).toEqual([]);
     expect(queries.getSourcingOrderHistory("other workspace", req.productKey)).toEqual([]);
-    db.update(schema.purchaseOrders).set({ promisedDeliveryDate: todayIST() }).run();
-    expect(queries.getDashboard(owner.orgId).expectedDeliveries).toBe(1);
-    expect(queries.getDashboard("other workspace").expectedDeliveries).toBe(0);
-    expect(queries.getDeliveryQueue(owner.orgId).byOrder.get(po.id)).toMatchObject({
-      status: "expected", outstanding: 2000,
-    });
-    db.update(schema.purchaseOrders).set({ promisedDeliveryDate: "2000-01-01" }).run();
-    expect(queries.getDeliveryQueue(owner.orgId).byOrder.get(po.id)).toMatchObject({
-      status: "delayed", reported: false,
-    });
-    db.update(schema.purchaseOrders).set({ promisedDeliveryDate: po.promisedDeliveryDate }).run();
-
-
-
     await run(outreach.draftOutreach, { requirementId: req.id, supplierId: supplier.id, channel: "email" });
     const activeOutreach = db.select().from(schema.outreach).get()!;
     await run(outreach.updateOutreach, { id: activeOutreach.id, status: "sent", message: activeOutreach.message });
@@ -988,36 +969,15 @@ describe("purchase lifecycle, four-way reconciliation, and verified memory", () 
       .toMatchObject({ processed: 0, duplicates: 1 });
     await notice("delay-from-other-sender", "other@example.test");
     const linked = db.select().from(schema.notifications).all().filter((row) => row.kind === "delay");
-    expect(linked).toMatchObject([{ linkUrl: `/app/orders/${po.id}`, entityType: "purchase_order", entityId: po.id }]);
+    expect(linked).toHaveLength(0);
     expect(db.select().from(schema.outreach).get()?.status).toBe("sent");
     expect(db.select().from(schema.purchaseOrders).get()).toEqual(priorDelivery);
 
-    // Partial late delivery: 1950 of 2000 on 2026-12-17 (> 2026-12-15 promised)
-    await run(orders.recordDelivery, {
-      poId: po.id,
-      receivedQuantity: "1950",
-      actualDeliveryDate: "2026-12-17",
-      delayReported: "true",
-      revisedDeliveryDate: "2026-12-24",
-      notes: "Short 50 pcs",
-    });
-    expect(db.select().from(schema.purchaseOrders).get()?.status).toBe("partially_delivered");
-    // The supplier's revision does not overwrite the original promise used for on-time metrics
-    expect(db.select().from(schema.purchaseOrders).get()?.promisedDeliveryDate).toBe("2026-12-15");
-    db.update(schema.purchaseOrders).set({ promisedDeliveryDate: todayIST() }).run();
-    expect(queries.getDashboard(owner.orgId)).toMatchObject({ delayedOrders: 1, expectedDeliveries: 0 });
-    expect(queries.getDeliveryQueue(owner.orgId).byOrder.get(po.id)).toEqual({
-      status: "delayed", outstanding: 50, reported: true,
-    });
-    expect(queries.getDeliveryQueue("other workspace").byOrder.size).toBe(0);
-    db.update(schema.purchaseOrders).set({ promisedDeliveryDate: po.promisedDeliveryDate }).run();
-    expect(queries.getDashboard(owner.orgId).supplierPerformance).toEqual([{
-      id: supplier.id, name: supplier.name, measured: 1, onTime: 0,
-      firstDelivery: "2026-12-17", lastDelivery: "2026-12-17",
-    }]);
-    expect(queries.getDashboard("other workspace").supplierPerformance).toEqual([]);
-
-
+    // Historical receipt data remains readable after retiring the delivery workflow.
+    db.insert(schema.deliveries).values({
+      id: randomUUID(), orgId: owner.orgId, poId: po.id, expectedQuantity: 2000, receivedQuantity: 1950,
+      actualDeliveryDate: "2026-12-17", status: "partial", recordedBy: owner.id, createdAt: new Date().toISOString(),
+    }).run();
     // Cannot inspect more units than were received
     const overInspect = await run(orders.recordInspection, {
       poId: po.id,
@@ -1076,7 +1036,6 @@ describe("purchase lifecycle, four-way reconciliation, and verified memory", () 
         "missing_quantity",
         "defective_goods",
         "invoice_quantity_mismatch",
-        "delayed_delivery",
       ]),
     );
 
@@ -1113,8 +1072,6 @@ describe("purchase lifecycle, four-way reconciliation, and verified memory", () 
       completed: 1, checks: [], verified: [], net: 0,
     });
     const verified = queries.getSupplierVerifiedMetrics(owner.orgId, supplier.id);
-    expect(verified.measuredDeliveries).toBe(1);
-    expect(verified.onTimeDeliveryRate).toBe(0);
     expect(verified.inspectedUnits).toBe(1950);
     expect(verified.defectiveUnits).toBe(37);
     expect(verified.defectRateBp).toBe(190);
@@ -1712,4 +1669,71 @@ describe("Gmail consent and selective import", () => {
       vi.unstubAllGlobals();
     }
   });
+});
+
+it("sends once per revision, follows the same Gmail sender and thread and places a paid order", async () => {
+  await run(auth.register, OWNER);
+  const actions = await import("@/app/actions/buying");
+  const { gmailSession, accessCookie } = await import("@/lib/gmail");
+  vi.stubEnv("GOOGLE_CLIENT_ID", "test-client");
+  vi.stubEnv("GOOGLE_CLIENT_SECRET", "test-secret");
+  vi.stubEnv("GOOGLE_REDIRECT_URI", "http://localhost:3000/api/auth/gmail/callback");
+  const messages: { id: string; payload: object; internalDate: string }[] = [];
+  const sent: string[] = [];
+  const email = "sales@example.invalid";
+  function append(from: string, text: string) {
+    const id = String(messages.length + 1);
+    messages.push({ id, internalDate: String(Date.now()), payload: { mimeType: "text/plain",
+      headers: [{name:"From",value:from},{name:"Message-ID",value:"<"+id+"@example.invalid>"}],
+      body: { data: Buffer.from(text).toString("base64url") } } });
+    return id;
+  }
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    if (url.endsWith("/threads/abc?format=full")) return Response.json({messages});
+    expect(url).toBe("https://gmail.googleapis.com/gmail/v1/users/me/messages/send");
+    const { raw,threadId } = JSON.parse(String(init.body));
+    const [headers, content] = Buffer.from(raw,"base64url").toString().split("\r\n\r\n");
+    expect(headers).toContain("To: " + email);
+    if (sent.length) {
+      expect(threadId).toBe("abc");
+      expect(headers).toContain("In-Reply-To:");
+    }
+    sent.push(Buffer.from(content!, "base64").toString());
+    return Response.json({ id: append(OWNER.email, ""), threadId: "abc" });
+  });
+  try {
+    const session = (await gmailSession())!;
+    session.save(accessCookie,{email:OWNER.email, token:"test",sending:true},300);
+    await run(actions.addContact, {name:"Supplier",email});
+    const supplier = queries.getSuppliers(session.user.orgId)[0]!.id;
+    const input = { id:randomUUID(),supplier,material:"Boxes",quantity:"5",mrp:"40",limit:"44.51" };
+    await run(actions.requestPrice,input);
+    await run(actions.requestPrice,input);
+    const { purchases } = await import("@/lib/buying-store");
+    const row = () => purchases(session.user.orgId)[0]!;
+    expect(purchases("different")).toEqual([]);
+    append("stranger@example.invalid","₹33");
+    await actions.syncPurchases();
+    expect(row().data.price).toBeUndefined();
+    for (const text of ["₹57","₹48","₹42"]) {
+      append(email,text+"\n\nOn Tuesday, Buyer wrote:\n> ₹99");
+      await Promise.all([actions.syncPurchases(),actions.syncPurchases()]);
+    }
+    expect(sent).toHaveLength(3);
+    expect(sent.join(" ")).not.toContain("44.51");
+    expect(row().data).toMatchObject({phase:"decision",price:4200,rounds:2});
+    const confirm = {id:input.id,revision:String(row().revision),action:"confirm"};
+    await run(actions.choosePurchase,confirm);
+    expect((await run(actions.choosePurchase,confirm)).result).toMatchObject({ok:false});
+    expect(sent).toHaveLength(4);
+    append(email,"shop@upi");
+    await actions.syncPurchases();
+    expect(row().data.phase).toBe("pay");
+    await run(actions.choosePurchase,{id:input.id,revision:String(row().revision),action:"paid"});
+    expect(row().data.phase).toBe("placed");
+    expect(sent).toHaveLength(4);
+  } finally {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  }
 });

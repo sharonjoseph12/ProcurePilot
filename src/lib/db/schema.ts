@@ -35,6 +35,7 @@ export type ReconciliationStatus = "matched" | "discrepancy_open" | "resolved";
 export type DocumentKind = "quote" | "invoice";
 export type DocumentStatus = "extracted" | "needs_review" | "confirmed" | "dismissed";
 export type ExtractionProvider =
+  | "ollama"
   | "local_ocr"
   | "deterministic_pdf"
   | "deterministic_text"
@@ -728,7 +729,18 @@ export const priceHistory = sqliteTable("price_history", {
   createdAt: text("created_at").notNull(),
 }, t => [uniqueIndex("price_history_observation").on(t.orgId,t.productKey,t.unit,t.supplier,t.date,t.unitPaise)]);
 
+export const buyingThreads = sqliteTable("buying_threads", {
+  id: text("id").primaryKey(),
+  orgId: text("org_id").notNull().references(() => organizations.id),
+  creator: text("creator").notNull().references(() => users.id),
+  mailbox: text("mailbox").notNull(),
+  revision: integer("revision").notNull().default(0),
+  data: text("data", { mode: "json" }).$type<import("../buying").Purchase>().notNull(),
+  updatedAt: text("updated_at").notNull(),
+}, table => [index("buying_org_idx").on(table.orgId, table.updatedAt)]);
+
 export const schema = {
+  buyingThreads,
   priceHistory,
   organizations,
   users,

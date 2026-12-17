@@ -10,8 +10,7 @@ export type DiscrepancyFlag = {
     | "invoice_quantity_mismatch"
     | "invoice_amount_mismatch"
     | "invoice_exceeds_accepted"
-    | "uninspected_receipts"
-    | "delayed_delivery";
+    | "uninspected_receipts";
   severity: "warning" | "discrepancy";
   message: string;
 };
@@ -33,11 +32,6 @@ export type ReconciliationSummary = {
 };
 
 export type VerifiedSupplierMetrics = {
-  measuredDeliveries: number;
-  onTimeDeliveries: number;
-  onTimeDeliveryRate: number | null;
-  averageDelayDays: number | null;
-  delayedReportsCount: number;
   inspectedUnits: number;
   acceptedUnits: number;
   defectiveUnits: number;
@@ -58,12 +52,6 @@ export function computeInvoiceTotal(
   return invoicedQuantity * invoicedUnitPaise + invoicedTaxPaise + invoicedExtrasPaise;
 }
 
-function diffDays(promisedIso: string, actualIso: string): number {
-  const promised = new Date(`${promisedIso.slice(0, 10)}T12:00:00Z`).getTime();
-  const actual = new Date(`${actualIso.slice(0, 10)}T12:00:00Z`).getTime();
-  if (Number.isNaN(promised) || Number.isNaN(actual)) return 0;
-  return Math.round((actual - promised) / 86_400_000);
-}
 
 /**
  * Deterministic four-way reconciliation across Purchase Order, Goods Received,
@@ -192,21 +180,6 @@ export function reconcilePurchaseOrder(input: {
     });
   }
 
-  const hasDelay = input.deliveries.some(
-    (d) =>
-      d.delayReported ||
-      (input.promisedDeliveryDate !== null &&
-        d.receivedQuantity > 0 &&
-        d.actualDeliveryDate > input.promisedDeliveryDate),
-  );
-  if (hasDelay) {
-    flags.push({
-      code: "delayed_delivery",
-      severity: "warning",
-      message: "Delivery slipped past the promised schedule or a delay was reported.",
-    });
-  }
-
   let status: ReconciliationStatus = "matched";
   if (!hasAnyRecord) {
     status = "matched";
@@ -231,43 +204,7 @@ export function reconcilePurchaseOrder(input: {
   };
 }
 
-export function buildDelaySuggestions(input: {
-  outstandingQuantity: number;
-  unit: string;
-  alternativeQuotesCount: number;
-  promisedDeliveryDate: string | null;
-}): string[] {
-  const suggestions: string[] = [];
-  if (input.outstandingQuantity > 0) {
-    suggestions.push(
-      `Request an immediate partial shipment for ready stock (${input.outstandingQuantity.toLocaleString("en-IN")} ${input.unit} outstanding).`,
-    );
-  }
-  suggestions.push(
-    input.promisedDeliveryDate
-      ? `Lock a written revised delivery commitment date (original target ${input.promisedDeliveryDate}).`
-      : "Lock a written revised delivery commitment date with the supplier.",
-  );
-  if (input.alternativeQuotesCount > 0) {
-    suggestions.push(
-      `Review ${input.alternativeQuotesCount} alternative quoted supplier${
-        input.alternativeQuotesCount === 1 ? "" : "s"
-      } on this requirement if the delay threatens operations.`,
-    );
-  }
-  suggestions.push(
-    "Escalate to workspace owner if penalties, cancellation, or split sourcing are required.",
-  );
-  return suggestions;
-}
-
 export function computeVerifiedSupplierMetrics(input: {
-  deliveries: Array<{
-    receivedQuantity: number;
-    actualDeliveryDate: string;
-    promisedDeliveryDate: string | null;
-    delayReported: boolean;
-  }>;
   inspections: Array<{
     inspectedQuantity: number;
     acceptedQuantity: number;
@@ -275,19 +212,6 @@ export function computeVerifiedSupplierMetrics(input: {
   }>;
   completedOrderCount: number;
 }): VerifiedSupplierMetrics {
-  const measured = input.deliveries.filter(
-    (d) => d.receivedQuantity > 0 && d.promisedDeliveryDate !== null,
-  );
-  const onTimeDeliveries = measured.filter(
-    (d) => d.actualDeliveryDate <= (d.promisedDeliveryDate as string),
-  ).length;
-  const totalDelayDays = measured.reduce(
-    (sum, d) =>
-      sum + Math.max(0, diffDays(d.promisedDeliveryDate as string, d.actualDeliveryDate)),
-    0,
-  );
-  const delayedReportsCount = input.deliveries.filter((d) => d.delayReported).length;
-
   const inspectedUnits = input.inspections.reduce(
     (sum, i) => sum + i.inspectedQuantity,
     0,
@@ -302,17 +226,6 @@ export function computeVerifiedSupplierMetrics(input: {
   );
 
   return {
-    measuredDeliveries: measured.length,
-    onTimeDeliveries,
-    onTimeDeliveryRate:
-      measured.length === 0
-        ? null
-        : Math.round((onTimeDeliveries / measured.length) * 100),
-    averageDelayDays:
-      measured.length === 0
-        ? null
-        : Math.round((totalDelayDays / measured.length) * 10) / 10,
-    delayedReportsCount,
     inspectedUnits,
     acceptedUnits,
     defectiveUnits,

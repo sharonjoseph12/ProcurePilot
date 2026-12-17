@@ -25,9 +25,9 @@ export default async function EditSupplierPage({
       <PageHeader
         eyebrow="Supplier directory"
         title="Edit supplier"
-        description="Keep contact details and verification current. Existing quotes keep their own record."
+        description="Changes apply to future requests."
         actions={
-          <Link className="btn btn-ghost" href={`/app/suppliers/${supplier.id}`}>
+          <Link className="btn btn-ghost" href="/app/suppliers">
             Back to supplier
           </Link>
         }

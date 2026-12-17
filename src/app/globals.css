@@ -686,7 +686,7 @@
     bottom: calc(1.25rem + env(safe-area-inset-bottom));
     left: 50%;
     transform: translateX(-50%);
-    width: min(54rem, calc(100% - 2rem));
+    width: min(43rem, calc(100% - 2rem));
     border-radius: 100px;
     color: var(--paper);
     background: var(--ink);
@@ -695,7 +695,7 @@
   }
   .nav.dock-links {
     display: grid;
-    grid-template-columns: repeat(8, minmax(0, 1fr));
+    grid-template-columns: repeat(6, minmax(0, 1fr));
     gap: 0;
   }
   .dock-links .nav-link {
@@ -1565,9 +1565,8 @@
     font-variant-numeric: tabular-nums;
   }
   .billing-check .meta, .outcome-source span { display: block; }
-  .invoice-outcomes { color: var(--paper); background: var(--ink); }
+  .invoice-outcomes { background: var(--wash); }
   .invoice-outcomes :is(h2,strong,summary) { color: inherit; }
-  .invoice-outcomes :is(.eyebrow,.meta) { color: var(--rail-muted); }
   .invoice-outcomes .spread { font-size: .9rem; margin-top: .8rem; }
   .buyer-outcomes summary { cursor: pointer; font-weight: 600; font-size: .9rem; margin-top: .6rem; padding-block: .65rem; }
   .outcome-source { display: block; border-top: 1px solid var(--rail-line); font-size: .9rem; padding-top: .8rem; margin-top: .8rem; }
@@ -1609,20 +1608,33 @@
 
 @layer components {
   .mail-choice { padding-block: 1rem; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
-  .mail-review { display: grid; grid-template-columns: minmax(0,1.2fr) minmax(0,1fr); gap: 1.5rem; margin-top: 1rem; font-size: .9rem; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
-  .mail-review h3 { font-size: clamp(1.4rem,2vw,1.85rem); line-height: 1.2; }
-  .mail-review aside { background: var(--wash); padding: 1.1rem; border-radius: 1.35rem; align-self: start; position: sticky; top: 1rem; }
-  .mail-review pre { white-space: pre-wrap; max-height: 65vh; overflow: auto; font: inherit; line-height: 1.55; }
-  .mail-review .mail-offer > summary { display: grid; grid-template-columns: minmax(0,1fr) auto auto; gap: .5rem; }
+  .mail-query { flex: 1 1 18rem; min-width: 0; }
+  .mail-review {
+    display: grid;
+    grid-template-columns: minmax(0,1fr);
+    gap: 1.5rem;
+    max-width: 46rem;
+    margin: 1.5rem auto 0;
+    font-size: .9rem;
+    overflow-wrap: anywhere;
+    font-variant-numeric: tabular-nums;
+  }
+  .mail-review h3 { font-size: clamp(1.45rem,2.5vw,2rem); line-height: 1.2; }
+  .mail-review pre { white-space: pre-wrap; max-height: 50vh; overflow: auto; font: inherit; line-height: 1.55; }
+  .mail-review .mail-offer { border: 0; border-top: 1px solid var(--line); border-radius: 0; padding: .85rem 0; }
+  .offer-line { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,auto); gap: .55rem; flex: 1; font-size: 1rem; }
+  .offer-line .bar-track, .offer-line small { grid-column: 1/-1; }
+  .offer-line small { color: var(--muted); font-weight: 400; }
+  .offer-line .bar-track { height: .45rem; }
   .mail-risks { list-style: disc; padding-left: 1rem; }
   .mail-fields { display: grid; grid-template-columns: auto 1fr; gap: .5rem; }
   .mail-fields dd { text-align: right; font-weight: 600; }
-  @media (max-width: 960px) {
-    .mail-review { grid-template-columns: minmax(0,1fr); gap: 1rem; }
-    .mail-review aside { position: static; }
-    .mail-review pre { max-height: 36vh; }
-  }
   @media (prefers-reduced-motion: no-preference) {
     .mail-review, .mail-offer[open] > div { animation: unfurl 200ms var(--ease-out); }
   }
 }
+
+.buying-page { max-width: 780px; width: 100%; margin-inline: auto; overflow-wrap: anywhere; }
+.buying-page .field-grid { grid-template-columns: repeat(auto-fit,minmax(min(100%,185px),1fr)); }
+.buying-page .card-muted { margin-block: .75rem; }
+.buying-page .input { width: 100%; min-width: 0; }

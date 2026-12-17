@@ -130,3 +130,7 @@ Exit when buyers can inspect selected mail and compare matched supplier quotes p
 ## 025 · Offer follow-up
 
 Exit with comparable advance estimates, risk-specific supplier drafts and no automatic sending.
+
+## 026 · Local Ollama
+
+Verify local drafting, rehearsal and document fallback with installed Qwen models and no cloud inference.

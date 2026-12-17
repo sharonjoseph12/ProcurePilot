@@ -1,3 +1,4 @@
+import { ollamaChat } from "./ollama";
 import { z } from "zod";
 
 const priorities = {
@@ -24,33 +25,14 @@ export async function localQuestion(priority: unknown, rehearsal?: "limited" | "
   const request = rehearsal
     ? "The buyer is requesting " + priorities[choice.data] + ". " +
       (rehearsal === "familiar" ? "Ask if the buyer can place repeat orders in exchange for the concession." :
-        rehearsal === "unseen" ? "Ask the buyer if they can increase the order quantity in return." : "There is little history. Ask about order size.")
+        rehearsal === "unseen" ? "Ask the buyer if they can increase the order quantity in return." : "Ask whether the buyer can increase the order size in exchange for the concession.")
     : "Ask the supplier about " + priorities[choice.data] + ".";
-  try {
-    const response = await fetch("http://127.0.0.1:18089/v1/chat/completions", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      redirect: "error",
-      signal: AbortSignal.timeout(20000),
-      body: JSON.stringify({
-        model: "procurepilot",
-        messages: [
-          { role: "system", content: system },
-          { role: "user", content: request },
-        ],
-        max_tokens: 56,
-        temperature: 0,
-      }),
-    });
-    if (!response.ok) return null;
-    const result = await response.json();
-    const question = z.string().trim().min(18).max(200).safeParse(result?.choices?.[0]?.message?.content);
-    if (!question.success || result?.choices?.[0]?.finish_reason !== "stop") return null;
-    const text = question.data;
-    if (!/^(Could|Would) you [a-zA-Z ,'-]+\?$/.test(text) || (!rehearsal && !topics[choice.data].test(text))) return null;
-    if (/\b(accept|agree|commit|promise|guarantee|budget|maximum|minimum|percent|rupees|ceiling|approve|approved|will|shall|one|two|three|four|five|six|seven|eight|nine|ten|hundred|thousand)\b/i.test(text)) return null;
-    return text;
-  } catch {
-    return null;
-  }
+  const question = z.string().trim().min(18).max(200).safeParse(
+    await ollamaChat("negotiation", system, request),
+  );
+  if (!question.success) return null;
+  const text = question.data;
+  if (!/^(Could|Would) you [a-zA-Z ,'-]+\?$/.test(text) || (!rehearsal && !topics[choice.data].test(text))) return null;
+  if (/\b(accept|agree|commit|promise|guarantee|budget|maximum|minimum|percent|rupees|ceiling|approve|approved|will|shall|one|two|three|four|five|six|seven|eight|nine|ten|hundred|thousand)\b/i.test(text)) return null;
+  return text;
 }

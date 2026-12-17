@@ -5,12 +5,15 @@ import { analyzeMail, offerFollowUp } from "@/lib/mail-agent";
 import { formatINR } from "@/lib/format";
 import { draftLocalQuestion } from "@/app/actions/negotiations";
 import { FluidNav } from "./fluid-nav";
-import { ValueChart } from "./value-chart";
 import { CopyButton } from "./copy-button";
 
 type Offer = ReturnType<typeof analyzeMail>["offers"][number];
 
-function OfferDetails({ offer, localAI, due }: { offer: Offer; localAI: boolean; due?: string }) {
+function OfferDetails({ offer, localAI, due, chart }: {
+  offer: Offer; localAI: boolean; due?: string;
+  chart?: { metric: "total" | "advance"; max: number };
+}) {
+  const amount = chart?.metric === "advance" ? offer.advance : offer.stated;
   const [message, setMessage] = useState(() => offerFollowUp(offer, due));
   const [question, setQuestion] = useState<string | null>(null);
   async function draft() {
@@ -20,10 +23,20 @@ function OfferDetails({ offer, localAI, due }: { offer: Offer; localAI: boolean;
   }
   return <details className="disclosure mail-offer">
     <summary>
-      <span>{offer.name}{offer.ref && <small className="meta"> · {offer.ref}</small>}</span>
-      <span>{offer.stated === null ? "Total missing" : formatINR(offer.stated)}</span>
+      <span className="offer-line">
+        <span>{offer.name}</span>
+        <strong>{amount === null ? (chart ? "Unknown" : "No total") : formatINR(amount)}</strong>
+        {chart && amount !== null && <span className="bar-track" aria-hidden>
+          <i style={{ width: 100 * amount / chart.max + "%" }} />
+        </span>}
+        {!chart && <small>{offer.risks[0] ?? "Different GST basis"}</small>}
+      </span>
     </summary>
     <div className="stack-sm">
+      <div className="spread">
+        <strong>Quoted total {offer.ref && "· " + offer.ref}</strong>
+        <strong>{offer.stated === null ? "Missing" : formatINR(offer.stated)}</strong>
+      </div>
       {offer.items.map((item, i) => <div key={i} className="spread">
         <span>{item.name} · {item.quantity ?? "?"} × {formatINR(item.price)}{item.minimum && " (minimum " + item.minimum + ")"}</span>
         <strong>{item.total === null ? "Check quantity" : formatINR(item.total)}</strong>
@@ -36,7 +49,6 @@ function OfferDetails({ offer, localAI, due }: { offer: Offer; localAI: boolean;
       {offer.comparable && <p><strong>Estimated advance</strong> · {offer.advance === null ? "Confirm with supplier" : formatINR(offer.advance)}</p>}
       {!!offer.risks.length && <ul className="mail-risks">{offer.risks.map((risk,i) => <li key={i}>{risk}</li>)}</ul>}
       <div className="card-muted stack-sm">
-        <span className="eyebrow">Next step</span>
         <strong>{offer.action}</strong>
         <details className="disclosure">
           <summary>Prepare follow-up</summary>
@@ -47,22 +59,22 @@ function OfferDetails({ offer, localAI, due }: { offer: Offer; localAI: boolean;
             <p className="meta">Check the recipient and terms before sharing. Edits stay here until you close the review.</p>
             {!!message.trim() && <div><CopyButton key={message} text={message} label="Copy follow-up" /></div>}
           </div>
-        </details>
-        {localAI && <>
-          <div><button className="btn btn-ghost btn-sm" disabled={question === ""} type="button" onClick={draft}>
-            {question === "" ? "Drafting…" : "Draft a question with local AI"}
-          </button></div>
-          <span className="meta">Only the negotiation topic goes to the local model.</span>
-          {question && <div className="stack-sm" role="status"><p>{question}</p>
-            {question.endsWith("?") && <div className="row">
-              <CopyButton text={question} label="Copy question" />
-              <button className="btn btn-ghost btn-sm" type="button" disabled={message.includes(question)}
-                onClick={() => setMessage(current => [current.trim(), question].filter(Boolean).join("\n\n"))}>
-                {message.includes(question) ? "Added to follow-up" : "Add to follow-up"}
-              </button>
-            </div>}
+          {localAI && <div className="stack-sm">
+            <div><button className="btn btn-ghost btn-sm" disabled={question === ""} type="button" onClick={draft}>
+              {question === "" ? "Drafting…" : "Draft a question with local AI"}
+            </button></div>
+            <span className="meta">Only the negotiation topic goes to the local model.</span>
+            {question && <div className="stack-sm" role="status"><p>{question}</p>
+              {question.endsWith("?") && <div className="row">
+                <CopyButton text={question} label="Copy question" />
+                <button className="btn btn-ghost btn-sm" type="button" disabled={message.includes(question)}
+                  onClick={() => setMessage(current => [current.trim(), question].filter(Boolean).join("\n\n"))}>
+                  {message.includes(question) ? "Added to follow-up" : "Add to follow-up"}
+                </button>
+                </div>}
           </div>}
-        </>}
+          </div>}
+        </details>
       </div>
     </div>
   </details>;
@@ -72,14 +84,14 @@ export function MailReview({ body, localAI, children }: { body: string; localAI:
   const [metric, setMetric] = useState<"total" | "advance">("total");
   const { offers, ranked, difference, due, single, gap, advanceGap } = useMemo(() => analyzeMail(body), [body]);
   const best = ranked[0];
-  const advances = ranked.flatMap(o => o.advance === null ? [] : [{ label: o.name, paise: o.advance }])
-    .sort((a, b) => a.paise - b.paise);
+  const hasAdvance = ranked.some(o => o.advance !== null);
+  const max = Math.max(1, ...ranked.map(o => metric === "total" ? o.computed! : o.advance ?? 0));
   const others = offers.filter(o => !ranked.includes(o));
   return <div className="mail-review">
     <section className="stack">
       {single ? <>
         <h3>Message details</h3>
-        <p className="meta">Check each suggested field against the source. Use separate quotes for different suppliers.</p>
+        <p className="meta">Verify these suggestions against the original message.</p>
         <dl className="mail-fields">
           <dt>Price candidate</dt><dd>{single.unitPricePaise ? formatINR(single.unitPricePaise) : "Check source"}</dd>
           <dt>Freight</dt><dd>{single.transportPaise ? formatINR(single.transportPaise) : "Check source"}</dd>
@@ -91,44 +103,34 @@ export function MailReview({ body, localAI, children }: { body: string; localAI:
         {children}
       </> : <>
         <div className="stack-sm">
-          <span className="eyebrow">{offers.length} offers · {ranked.length} comparable{due && " · Due " + due}</span>
-          <h3>{best && ranked.length > 1
-            ? gap === 0 ? "Lowest totals are tied" : best.name + " is " + difference + " below the next offer"
-            : "Check the order before comparing prices"}</h3>
-          <p className="meta">Local extraction checks item quantities, freight and arithmetic. Verify specifications, dates and tax before deciding.</p>
+          <span className="meta">{ranked.length} of {offers.length} offers comparable{due && " · Due " + due}</span>
+          <h3>{!best ? "Check terms before comparing"
+            : gap === null ? best.name + " matches the order"
+            : gap === 0 ? "Lowest totals are tied"
+            : best.name + " costs " + difference + " less than " + ranked[1]!.name}</h3>
+          {best && advanceGap !== null && <p>{best.name} requires {advanceGap === 0 ? "the same estimated advance as" :
+            formatINR(Math.abs(advanceGap)) + (advanceGap > 0 ? " more" : " less") + " upfront (estimated) than"} {ranked[1]!.name}.</p>}
         </div>
         {best && <div className="stack-sm">
-          {advances.length > 0 && <FluidNav label="Compare supplier costs" className="view-links">
+          {hasAdvance && <FluidNav label="Compare supplier costs" className="view-links">
             <button type="button" aria-current={metric === "total" ? "page" : undefined}
               onClick={() => setMetric("total")}>Order total</button>
             <button type="button" aria-current={metric === "advance" ? "page" : undefined}
               onClick={() => setMetric("advance")}>Advance</button>
           </FluidNav>}
-          <span className="eyebrow">{best.basis} · {metric === "total" ? "Freight included" : "Estimated advance"}</span>
-          {metric === "total" ? <ValueChart label="Comparable order totals" rows={ranked.map(o => ({label: o.name, paise: o.computed!}))} /> :
-            <ValueChart label="Estimated advances" rows={advances} />}
-          {advanceGap !== null && <p><strong>{advanceGap === 0 ? "Same estimated advance" :
-            formatINR(Math.abs(advanceGap)) + (advanceGap > 0 ? " more" : " less") + " upfront"}</strong>
-            {" "}with {best.name} compared with {ranked[1]?.name}.</p>}
-          {advances.length > 0 && <p className="meta">Estimates apply the stated advance percentage to the quoted total with freight.
-            {advances.length < ranked.length && " Offers without clear percentages are omitted from the advance chart."}</p>}
-          {ranked.slice(0,2).map(o => <p key={offers.indexOf(o)}><strong>{o.name}</strong> · {o.payment || "Confirm payment terms"}</p>)}
-          <p>{best.action}</p>
-          {ranked.map(o => <OfferDetails key={offers.indexOf(o)} offer={o} localAI={localAI} due={due} />)}
+          <p className="meta">{best.basis} · {metric === "total" ? "Total with freight" : "Estimated from the quoted total with freight"}</p>
+          {ranked.map(o => <OfferDetails key={offers.indexOf(o)} offer={o} localAI={localAI} due={due} chart={{ metric, max }} />)}
         </div>}
         {!!others.length && <div className="stack-sm">
-          <span className="eyebrow">Excluded from comparison</span>
-          {others.map(o => <div className="stack-sm" key={offers.indexOf(o)}>
-            <OfferDetails offer={o} localAI={localAI} due={due} />
-            <p className="meta">{o.risks.join(" ") || "Check differing tax treatments."}</p>
-          </div>)}
+          <h4>Excluded from comparison ({others.length})</h4>
+          {others.map(o => <OfferDetails key={offers.indexOf(o)} offer={o} localAI={localAI} due={due} />)}
         </div>}
-        <p className="meta">Private comparison only. A grouped email cannot be saved as one supplier quote.</p>
+        <p className="meta">Open an offer to verify terms and prepare a private reply. Save each quote separately.</p>
       </>}
     </section>
-    <aside className="stack-sm">
-      <span className="eyebrow">Original message</span>
+    <details className="disclosure">
+      <summary>Original message</summary>
       <pre tabIndex={0}>{body}</pre>
-    </aside>
+    </details>
   </div>;
 }

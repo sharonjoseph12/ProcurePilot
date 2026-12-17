@@ -109,15 +109,7 @@ export async function updateSupplier(
     tx.update(suppliers)
       .set({
         name: data.name,
-        contactName: data.contactName,
-        phone: data.phone,
         email: data.email,
-        city: data.city,
-        state: data.state,
-        categories: normalizeCategories(data.categories),
-        gstin: data.gstin,
-        verification: data.verification,
-        notes: data.notes,
         updatedAt: new Date().toISOString(),
       })
       .where(and(eq(suppliers.orgId, user.orgId), eq(suppliers.id, id)))
@@ -128,7 +120,7 @@ export async function updateSupplier(
       action: "supplier.update",
       entityType: "supplier",
       entityId: id,
-      detail: { name: data.name, verification: data.verification },
+      detail: { name: data.name },
     });
   });
 

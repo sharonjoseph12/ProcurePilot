@@ -1,7 +1,7 @@
 import { randomUUID, timingSafeEqual } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { NextRequest, NextResponse } from "next/server";
-import { and, eq, inArray, isNotNull, isNull, notInArray } from "drizzle-orm";
+import { and, eq, isNotNull, isNull, notInArray } from "drizzle-orm";
 import { writeAudit } from "@/lib/audit";
 import {
   normalizeInboundWebhookPayload,
@@ -15,7 +15,6 @@ import {
   inboundMessages,
   organizations,
   outreach,
-  purchaseOrders,
   requirements,
   suppliers,
   users,
@@ -259,7 +258,7 @@ export async function POST(request: NextRequest) {
           valid.mimeType === "application/pdf" ? extractTextFromPdfBuffer(buffer) : "";
         let extractedText = pdfText;
         let parsedAttachment = parseQuote(pdfText || item.text, 1);
-        let provider: "deterministic_pdf" | "gemini" | "openai" | "none" =
+        let provider: "deterministic_pdf" | "ollama" | "none" =
           pdfText.length >= 20 ? "deterministic_pdf" : "none";
 
         if ((pdfText.length < 20 || parsedAttachment.unitPricePaise === null) && getLlmStatus().configured) {
@@ -340,18 +339,6 @@ export async function POST(request: NextRequest) {
         return;
       }
 
-      const affectedOrder = matchingSuppliers.length === 1 && matchedSupplier && delayNotice.orderNumber
-        ? tx.select({ id: purchaseOrders.id, number: purchaseOrders.poNumber })
-            .from(purchaseOrders)
-            .where(and(
-              eq(purchaseOrders.orgId, orgId),
-              eq(purchaseOrders.supplierId, matchedSupplier.id),
-              eq(purchaseOrders.poNumber, delayNotice.orderNumber),
-              inArray(purchaseOrders.status, ["sent", "acknowledged", "partially_delivered"]),
-            ))
-            .get()
-        : undefined;
-
       // A shared supplier address cannot distinguish two simultaneous requests.
       const candidates = matchedSupplier && !delayNotice.reportsDelay
         ? tx.select({ id: outreach.id, requirementId: outreach.requirementId })
@@ -382,14 +369,12 @@ export async function POST(request: NextRequest) {
       recordNotification(tx, {
         orgId,
         recipientRole: "all",
-        kind: affectedOrder ? "delay" : "inbound_message",
-        title: affectedOrder
-          ? `Review supplier delay for ${affectedOrder.number}`
-          : `Inbound ${item.channel === "whatsapp" ? "WhatsApp" : "Email"} from ${senderLabel}`,
+        kind: "inbound_message",
+        title: `Inbound ${item.channel === "whatsapp" ? "WhatsApp" : "Email"} from ${senderLabel}`,
         body: (item.subject ? `${item.subject}: ` : "") + (combinedText || item.text).slice(0, 140),
-        linkUrl: affectedOrder ? `/app/orders/${affectedOrder.id}` : "/app/inbox",
-        entityType: affectedOrder ? "purchase_order" : "inbound_message",
-        entityId: affectedOrder?.id ?? inboundId,
+        linkUrl: "/app/inbox",
+        entityType: "inbound_message",
+        entityId: inboundId,
         dedupeKey: `inbound:${item.channel}:${item.externalMessageId}`,
       });
 
@@ -405,7 +390,6 @@ export async function POST(request: NextRequest) {
           suggestedRequirementId: match?.requirementId ?? null,
           matchedSupplierId: matchedSupplier?.id ?? null,
           hasDocument: Boolean(documentId),
-          ...(affectedOrder ? { affectedOrderId: affectedOrder.id } : {}),
         },
       });
 

@@ -720,7 +720,18 @@ export const pgPriceHistory = pgTable("price_history", {
   createdAt: text("created_at").notNull(),
 }, t => [uniqueIndex("price_history_observation").on(t.orgId,t.productKey,t.unit,t.supplier,t.date,t.unitPaise)]);
 
+export const pgBuyingThreads = pgTable("buying_threads", {
+  id: text("id").primaryKey(),
+  orgId: text("org_id").notNull().references(() => pgOrganizations.id),
+  creator: text("creator").notNull().references(() => pgUsers.id),
+  mailbox: text("mailbox").notNull(),
+  revision: integer("revision").notNull().default(0),
+  data: text("data").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
 export const pgSchema = {
+  buyingThreads: pgBuyingThreads,
   priceHistory: pgPriceHistory,
   organizations: pgOrganizations,
   users: pgUsers,
@@ -754,6 +765,7 @@ export const pgSchema = {
 export const PG_TABLE_ORDER = [
   "organizations",
   "users",
+  "buying_threads",
   "price_history",
   "sessions",
   "login_attempts",

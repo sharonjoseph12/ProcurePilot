@@ -1,86 +1,39 @@
-import type { Metadata } from "next";
 import Link from "next/link";
-import {
-  EmptyState,
-  PageHeader,
-  StatusBadge,
-} from "@/components/ui";
-import { formatDate, formatINR } from "@/lib/format";
-import { getRequirements } from "@/lib/queries";
+import { randomUUID } from "node:crypto";
+import { redirect } from "next/navigation";
+import { getSuppliers } from "@/lib/queries";
 import { requireUser } from "@/lib/session";
+import { gmailSession } from "@/lib/gmail";
+import { requestPrice } from "@/app/actions/buying";
+import { Card, PageHeader, Field } from "@/components/ui";
+import { ActionForm } from "@/components/action-form";
 
-export const metadata: Metadata = { title: "Requirements" };
-
-export default async function RequirementsPage() {
+export default async function Requirement({ searchParams }: { searchParams: Promise<{supplier?: string}> }) {
   const user = await requireUser();
-  const canWrite = user.role !== "viewer";
-  const requirements = getRequirements(user.orgId);
-
-  return (
-    <div className="app-page">
-      <PageHeader
-        title="Requirements"
-        actions={canWrite && requirements.length > 0 ? (
-          <Link className="btn" href="/app/requirements/new">
-            New requirement
-          </Link>
-        ) : undefined}
-      />
-
-      {requirements.length === 0 ? (
-        <EmptyState
-          title="No requirements yet"
-          description={canWrite ? "Start with a sentence. Review the extracted quantity, target price, specifications, and delivery date." : "Purchase requirements will appear here."}
-          action={canWrite ? (
-            <Link className="btn" href="/app/requirements/new">
-              Describe a requirement
-            </Link>
-          ) : undefined}
-        />
-      ) : (
-        <div className="table-wrap">
-          <table className="table record-table">
-            <thead>
-              <tr>
-                <th>Requirement</th>
-                <th>Quantity</th>
-                <th>Target</th>
-                <th>Delivery</th>
-                <th>Quotes</th>
-                <th>Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {requirements.map((requirement) => (
-                <tr key={requirement.id}>
-                  <td data-label="Requirement">
-                    <Link className="link" href={`/app/requirements/${requirement.id}`}>
-                      {requirement.title}
-                    </Link>
-                    <div className="meta">
-                      {requirement.productName}
-                      {requirement.specs ? ` · ${requirement.specs}` : ""}
-                    </div>
-                  </td>
-                  <td data-label="Quantity" className="num">
-                    {requirement.quantity.toLocaleString("en-IN")} {requirement.unit}
-                  </td>
-                  <td data-label="Target" className="num">
-                    {requirement.targetUnitPaise
-                      ? formatINR(requirement.targetUnitPaise)
-                      : "—"}
-                  </td>
-                  <td data-label="Delivery" className="num">{formatDate(requirement.deliveryBy)}</td>
-                  <td data-label="Quotes" className="num">{requirement.quoteCount}</td>
-                  <td data-label="Status">
-                    <StatusBadge status={requirement.status} />
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+  if (user.role === "viewer") redirect("/app/inbox");
+  const contacts = getSuppliers(user.orgId).filter(c => c.email);
+  if (!contacts.length) redirect("/app/suppliers");
+  const { supplier } = await searchParams;
+  const session = await gmailSession();
+  return <div className="app-page buying-page">
+    <PageHeader title="New requirement" actions={<Link href="/app/suppliers" className="link">Add supplier</Link>} />
+    {!session?.connected ? <Card title="Gmail access needed" description="Connect Gmail to send a request and receive replies.">
+      {session ? <a href="/api/auth/gmail/start" className="btn">Connect Gmail</a> : <p>Gmail credentials are missing.</p>}
+    </Card> : <Card>
+      <ActionForm action={requestPrice} submitLabel="Send requirement">
+        <input type="hidden" name="id" value={randomUUID()} />
+        <Field label="Supplier" htmlFor="supplier"><select name="supplier" id="supplier" className="input" required defaultValue={supplier ?? (contacts.length === 1 ? contacts[0]!.id : "")}>
+          <option value="">Choose a supplier</option>
+          {contacts.map(c => <option key={c.id} value={c.id}>{c.name} · {c.email}</option>)}
+        </select></Field>
+        <Field label="Material" htmlFor="material"><input className="input" id="material" name="material" maxLength={120} required /></Field>
+        <div className="field-grid">
+          <Field label="Pieces" htmlFor="quantity"><input className="input" id="quantity" name="quantity" type="number" min="1" max="500000" required /></Field>
+          <Field label="MRP per piece (₹)" htmlFor="mrp"><input className="input" id="mrp" name="mrp" inputMode="decimal" required /></Field>
+          <Field label="Maximum per piece (₹)" htmlFor="limit"><input className="input" id="limit" name="limit" inputMode="decimal" required /></Field>
         </div>
-      )}
-    </div>
-  );
+        <p className="meta">From {session.connected.email}. We’ll email the supplier and negotiate up to twice, using MRP as your target. Your maximum stays private. You decide before payment.</p>
+      </ActionForm>
+    </Card>}
+  </div>;
 }

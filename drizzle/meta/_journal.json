@@ -71,6 +71,13 @@
       "when": 1797351572780,
       "tag": "0009_reply_revisions",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1797550000000,
+      "tag": "0010_email_buying",
+      "breakpoints": true
     }
   ]
 }

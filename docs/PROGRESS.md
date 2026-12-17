@@ -2,9 +2,33 @@
 
 Last updated: 2026-12-17
 
+## Spec 026 · Local Ollama
+
+Enabled LOCAL_AI on this Mac. Replaced the dedicated llama.cpp and hosted inference paths with local Ollama. Qwen 2.5 7B handles questions and rehearsal. Qwen 3.5 4B assists document fallback before invoice defaults. All seven live prompts, typecheck, 156 tests, lint, diff check and Webpack production build passed. Turbopack still fails binding a CSS worker port. Visible Chromium verified model status, mail follow-up, negotiation, rehearsal, image extraction and both confirmed document types. A second invoice test captured ₹42 against an order rate of ₹40. Eight screenshots in `~/Downloads/ProcurePilot-Showcase/Ollama-QA/`.
+
+## Local browser showcase QA
+
+Visible Chromium on an isolated Webpack production server and temporary SQLite database. Report and 62 screenshots in `~/Downloads/ProcurePilot-Showcase/Browser-QA/index.html`. Registration, owner/buyer/viewer roles, sourcing, drafts, quote ranking, approval, ordering, partial receipts, inspection, invoice variance and duplicate rejection, closure, delays, OCR, voice, imports, exports and audit views exercised. Typecheck, 153 tests, lint and Webpack build passed. Default Turbopack build failed binding a worker port. No provider delivery or live mailbox import.
+
+Follow up on the local model endpoint mismatch (Ollama 11434 versus 18089), the voice flag, partial-delivery status after full receipt, internal details on the printed PO and retained document when switching quote input. No application code changed.
+
+## Local integration tooling
+
+After test-user setup, the live localhost Gmail flow returned `gmail=connected` following Google's read-only grant and profile check. Three focused tests passed. No live message search, preview or import performed in this check. The connection is session-bound.
+
+Local showcase only. Generated synthetic inputs outside the repository in `~/Downloads/ProcurePilot-Showcase` and verified comparison, quotation, invoice and voice parsing without writing workspace data. Google denied the live consent attempt in Testing. Check the selected account against Audience → Test users before retrying. No Resend or deployment needed.
+
+Enabled and verified Gmail API in the active ProcurePilot Google Cloud project. Local login returned 200 and signed-out Gmail routes redirected. Verified the downloaded web OAuth client's project and callback, moved the JSON outside the repository and loaded credentials from ignored `.env.local`. Typecheck, 153 tests and lint passed. Live browser consent, private preview and authorized import remain pending. Local redirect URI is `http://localhost:3000/api/auth/gmail/callback`.
+
+Configured Codex's global chrome-devtools and google-cloud-cli MCP servers outside the app. Verified isolated Chromium page listing and a read-only service query using the signed-in gcloud CLI. Gmail API was absent from the active project's enabled services. ProcurePilot OAuth setup remains separate.
+
+## Local model setup · Apple M5
+
+Installed FFmpeg, CMake and Poppler via Homebrew. `pnpm voice:setup` verified Whisper Small at `.local-ai/whisper.bin` and built whisper-cli. `src/lib/voice.ts` transcribed the bundled English WAV and `scripts/read-image.mjs` read a PDF reference correctly. Existing Ollama models passed direct checks for vision (qwen3.5:4b), text (qwen2.5:7b) and embeddings (nomic-embed-text:latest, 768 dimensions). App routing is unchanged. Ollama integration remains pending.
+
 ## Spec 025 · Offer follow-up
 
-Added explicit advance estimates and private follow-up templates. Added chart controls and editable per-offer drafts with optional local AI suggestions. Verification pending.
+Added explicit advance estimates and private follow-up templates. Added chart controls and editable per-offer drafts with optional local AI suggestions. Merged comparison bars with supplier details in Inbox. Kept source messages and follow-ups expandable. Simplified Overview counts and kept invoice checks and supplier charts visible above expandable records. Typecheck, 153 tests, lint, git diff --check and pnpm build --webpack passed. Default pnpm build remains blocked by a Turbopack CSS worker port restriction. Inspected static mail comparison at 360px and 1080px. Signed-in Overview and Gmail interaction checks remain open.
 
 ## Spec 024 · AI Mail Agent
 

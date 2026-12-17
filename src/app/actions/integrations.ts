@@ -127,7 +127,7 @@ export async function extractDocumentForQuote(
     status = parsed.unitPricePaise !== null ? "extracted" : "needs_review";
   }
 
-  if ((pdfText.length < 20 || parsed.unitPricePaise === null) && llmStatus.configured) {
+  if (parsed.unitPricePaise === null && llmStatus.configured) {
     const llmResult = await extractQuoteWithLlm({
       text: pdfText,
       buffer,
@@ -138,6 +138,8 @@ export async function extractDocumentForQuote(
       extractedText = llmResult.extractedText || extractedText;
       parsed = llmResult.parsed;
       status = parsed.unitPricePaise !== null ? "extracted" : "needs_review";
+    } else {
+      parsed.warnings.push("Ollama could not complete extraction. Check the file and enter missing details manually.");
     }
   } else if (!ocrText && pdfText.length < 20 && !llmStatus.configured) {
     provider = "none";
@@ -253,10 +255,8 @@ export async function extractDocumentForInvoice(
   let provider: ExtractionProvider = "none";
   let status: DocumentStatus = "needs_review";
   let extractedText = pdfText;
-  let parsed: ParsedInvoice = parseInvoiceText(pdfText, {
-    quantity: po.quantity,
-    unitPricePaise: po.unitPricePaise,
-  });
+  // PO defaults can hide a missing billed quantity or rate. Check the file first.
+  let parsed: ParsedInvoice = parseInvoiceText(pdfText);
 
   if (ocrText || pdfText.length >= 20) {
     provider = ocrText ? "local_ocr" : "deterministic_pdf";
@@ -266,7 +266,7 @@ export async function extractDocumentForInvoice(
         : "needs_review";
   }
 
-  if ((pdfText.length < 20 || !parsed.invoiceNumber) && llmStatus.configured) {
+  if (status === "needs_review" && llmStatus.configured) {
     const llmResult = await extractInvoiceWithLlm({
       text: pdfText,
       buffer,
@@ -280,6 +280,8 @@ export async function extractDocumentForInvoice(
         parsed.invoiceNumber && parsed.invoicedUnitPaise !== null && parsed.invoicedQuantity !== null
           ? "extracted"
           : "needs_review";
+    } else {
+      parsed.warnings.push("Ollama could not complete extraction. Check the file and enter missing details manually.");
     }
   } else if (!ocrText && pdfText.length < 20 && !llmStatus.configured) {
     provider = "none";
@@ -292,6 +294,11 @@ export async function extractDocumentForInvoice(
           : "Local OCR could not read the first page. Enter invoice values manually.",
       ],
     };
+  }
+
+  if (status === "needs_review") {
+    parsed.invoicedQuantity ??= po.quantity;
+    parsed.invoicedUnitPaise ??= po.unitPricePaise;
   }
 
   const now = new Date().toISOString();
